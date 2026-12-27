@@ -1,0 +1,11 @@
+[package]
+name = "graph-ledger"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "browse-graph · Spool 消费、CRC32 校验、原子 Ack 与 ledger.jsonl"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+crc32fast.workspace = true

@@ -1,0 +1,4 @@
+{"stream_id": "wv-7d1", "producer_epoch": 2, "event_seq": 10, "kind": "gap_marker", "crc32": "a0c52121", "body": {"from_seq": 8, "to_seq": 9}}
+{"stream_id": "wv-7d1", "producer_epoch": 2, "event_seq": 11, "kind": "visit", "crc32": "0b11bb92", "body": {"node_id": "n-wv1-0008", "url": "https://servo.org/blog/", "title": "Servo 博客 列表", "text": "博客 列表：0.9.0 发布、0.8.0 发布", "parent": "n-wv1-0002", "edge_type": "LINK_CLICK", "actor": "human", "lease_epoch": 8}}
+{"stream_id": "wv-7d1", "producer_epoch": 2, "event_seq": 12, "kind": "purge_tombstone", "crc32": "e293ad0c", "body": {"node_id": "n-wv1-0003"}}
+{"stream_id": "wv-7d1", "producer_epoch": 2, "event_seq": 13, "kind": "edge", "crc32": "8827ed27", "body": {"from": "n-wv1-0001", "to": "n-wv1-0008", "edge_type": "BACK_FORWARD"}}

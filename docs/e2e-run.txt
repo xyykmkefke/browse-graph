@@ -1,0 +1,54 @@
+### 1) ingest 合成 Spool（13 事件）
+ingest: events=13 visits=8 redacted=1 edges=7 (rejected 1) provenance=1 gaps=1 purged=1 skipped_acked=0 crc_fail=0 bad_lines=0 unknown_kind=0 → ledger_seq=19
+
+### 2) stats
+nodes=9 edges=7 gaps=1 provenance=1 purged=1 ledger_seq=19
+
+### 3) search 浏览器
+n-wv1-0001  搜索: servo 浏览器内核  —  https://search.example.com/q?q=servo+browser&utm_source=newsletter
+    搜索结果：servo 浏览器内核 项目 文档 与 博客
+n-wv1-0002  Servo · 高性能浏览器引擎  —  https://servo.org/
+    Servo is a research browser engine written in Rust. 高性能 浏览器 引擎 渲染 管线 布局
+
+### 4) search RenderingContext（已被 PURGE_TOMBSTONE 抹除 → 无命中）
+(no hits for "RenderingContext")
+
+### 5) search servo
+n-ag1-0001  Servo 首页（agent 抓取）  —  https://servo.org/
+    agent 后台检索：Servo 高性能 引擎 首页
+n-wv1-0001  搜索: servo 浏览器内核  —  https://search.example.com/q?q=servo+browser&utm_source=newsletter
+    搜索结果：servo 浏览器内核 项目 文档 与 博客
+n-wv1-0004  Servo 0.9.0 发布  —  https://servo.org/blog/2026/12/11/servo-0.9.0-release/
+    Servo 0.9.0 发布：popover、表单改进、Google Docs 可以加载了；585 commits 67 贡献者
+n-wv1-0006  Servo 文档首页  —  https://servo.org/docs/
+    文档 索引：架构 调度器 渲染 管线
+n-wv1-0002  Servo · 高性能浏览器引擎  —  https://servo.org/
+    Servo is a research browser engine written in Rust. 高性能 浏览器 引擎 渲染 管线 布局
+n-ag1-0002  WebView in servo - Rust  —  https://docs.rs/servo/latest/servo/struct.WebView.html
+    WebView struct: set_rendering_context, load, evaluate_javascript, take_screenshot
+
+### 6) branch n-wv1-0002（祖先 + 后代）
+node n-wv1-0002
+  ancestors (1):
+    d1  n-wv1-0001
+  descendants (4):
+    d1  n-wv1-0004
+    d1  n-wv1-0005
+    d1  n-wv1-0008
+    d2  n-wv1-0006
+
+### 7) gaps（GAP_MARKER）
+gaps: 1
+  wv-7d1 epoch=2 from_seq=8 to_seq=9
+
+### 8) 重复 ingest = 幂等（acked 跳过 13）
+ingest: events=0 visits=0 redacted=0 edges=0 (rejected 0) provenance=0 gaps=0 purged=0 skipped_acked=13 crc_fail=0 bad_lines=0 unknown_kind=0 → ledger_seq=19
+
+### 9) 删掉 index.sqlite → rebuild（从 ledger.jsonl + CAS）
+rebuild: records=19 nodes=9 edges=7 gaps=1 provenance=1 purged=1 missing_cas=0
+
+### 10) rebuild 后 search 仍然命中
+n-wv1-0001  搜索: servo 浏览器内核  —  https://search.example.com/q?q=servo+browser&utm_source=newsletter
+    搜索结果：servo 浏览器内核 项目 文档 与 博客
+n-wv1-0002  Servo · 高性能浏览器引擎  —  https://servo.org/
+    Servo is a research browser engine written in Rust. 高性能 浏览器 引擎 渲染 管线 布局

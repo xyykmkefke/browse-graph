@@ -1,0 +1,9 @@
+[package]
+name = "graph-cas"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "browse-graph · URL 规范化 + 内容寻址单一真源（CAS）"
+
+[dependencies]
+sha2.workspace = true

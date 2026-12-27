@@ -19,6 +19,36 @@ bin/browse-graphd/     # 守护进程
 bin/bg-cli/            # 命令行（检索 / 导出 / 灾备）
 ```
 
+## 最小端到端（2026-12-28 已跑通）
+
+```
+crates/graph-cas      # URL 规范化 + normalize_text + SHA-256 CAS（cas/sha256/<前2>/<hash>）
+crates/graph-dag      # EdgeType 7 种 + LedgerRecord（visit/edge/provenance/gap_marker/purge_tombstone）+ 偏序键
+crates/graph-ledger   # Envelope + CRC32 校验 + 原子 Ack + ledger.jsonl 追加 + 段扫描
+crates/graph-index    # SQLite FTS5（预分词：CJK 二元组 / ASCII 词 / 驼峰）+ 递归 CTE 祖先·后代 + rebuild
+bin/bg-cli            # ingest / search / branch / gaps / stats / rebuild / tail
+docs/spool-format.md  # Spool 事件格式（先定下来的最小格式，待 servo-core 对齐）
+samples/gen_spool.py  # 合成 Spool 样本生成（13 事件：2 stream）
+docs/e2e-run.txt      # 端到端实跑输出
+```
+
+跑法（Windows/`build.bat` 只是 vcvars64 + cargo 的包装）：
+
+```
+build.bat build
+sample: python samples/gen_spool.py samples/spool
+bg-cli --root samples/data ingest samples/spool
+bg-cli --root samples/data search 浏览器
+bg-cli --root samples/data branch n-wv1-0002
+bg-cli --root samples/data gaps
+bg-cli --root samples/data rebuild      # 删 index.sqlite，从 ledger.jsonl + CAS 全量重建
+```
+
+实跑（`docs/e2e-run.txt`）：ingest 13 事件 → visits 8（含 1 redacted）、edges 7（**1 条反向边被拒**）、gap 1、purged 1、`ledger_seq=19`；
+CJK 检索命中「浏览器」/ 驼峰「RenderingContext」；PURGE 后同词不再命中；重复 ingest 幂等（acked 跳过 13）；删库 rebuild 后检索仍命中、`missing_cas=0`。
+
+**还没做的**：`jieba-rs` 分词（现在 CJK 用二元组）、`text_simhash` 近重复聚类、`browse-graphd` 守护进程、`browse-graph-mcp` 只读 MCP（域级 ACL / 防注入）、`p50/p95` 延迟基准（Gate 2 第 2 项）。
+
 ## 下一步
 
 1. **Gate 1 第 2 项**（与 Gate 0 并行）：吃一份**合成 Spool 样本**，做「Spool 消费者 → `ledger.jsonl` → `bg-cli` 查询」最小原型；再上双哈希 CAS、`PURGE_TOMBSTONE`、偏序无环建图。

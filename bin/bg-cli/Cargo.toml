@@ -1,0 +1,19 @@
+[package]
+name = "bg-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "browse-graph 命令行：ingest / search / branch / gaps / stats / rebuild"
+
+[[bin]]
+name = "bg-cli"
+path = "src/main.rs"
+
+[dependencies]
+graph-cas = { path = "../../crates/graph-cas" }
+graph-dag = { path = "../../crates/graph-dag" }
+graph-ledger = { path = "../../crates/graph-ledger" }
+graph-index = { path = "../../crates/graph-index" }
+clap.workspace = true
+serde_json.workspace = true
+rusqlite.workspace = true

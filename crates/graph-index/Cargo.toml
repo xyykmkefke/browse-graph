@@ -1,0 +1,12 @@
+[package]
+name = "graph-index"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "browse-graph · SQLite FTS5 索引 + 递归 CTE 图查询 + 全量灾备重建"
+
+[dependencies]
+rusqlite.workspace = true
+serde_json.workspace = true
+graph-dag = { path = "../graph-dag" }
+graph-cas = { path = "../graph-cas" }
