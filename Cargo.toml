@@ -5,6 +5,7 @@ members = [
     "crates/graph-dag",
     "crates/graph-ledger",
     "crates/graph-index",
+    "crates/graph-mcp",
     "bin/bg-cli",
 ]
 
@@ -20,3 +21,4 @@ sha2 = "0.11"
 crc32fast = "1"
 rusqlite = { version = "0.44", features = ["bundled"] }
 clap = { version = "4", features = ["derive"] }
+jieba-rs = "0.12"

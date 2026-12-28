@@ -1,0 +1,29 @@
+# Gate 2 第 2 项实测记录（2026-12-28，Windows，debug 构建）
+
+## 10,000 节点混合数据集：双模检索延迟 + 删库全量灾备重建（bg-cli bench）
+bench: dataset nodes=10000 edges=9999 ledger_seq=19999 generated in 9833.0 ms
+bench: queries=260 hits=260 cte_rows=28165 p50=9.184 ms p95=10.549 ms max=35.117 ms mean=9.441 ms → PASS (target p50<15ms p95<30ms)
+bench: rebuild records=19999 nodes=10000 edges=9999 gaps=0 provenance=0 purged=0 missing_cas=0 in 97180.4 ms; post-rebuild queries hit 3/3
+
+## 只读 MCP Server stdio 实跑（browse-graph-mcp.exe，10k 数据集，令牌 tok-docs 仅允许 docs.rs）
+initialize: {"name": "browse-graph-mcp", "version": "0.1.0"}
+tools: ['search_graph', 'get_causal_branch', 'read_snapshot']
+search_graph(servo, tok-docs): count = 2
+   n-bench-000143 https://docs.rs/doc/143 trust=untrusted truncated=False
+     snippet: <untrusted_web_content source="https://docs.rs/doc/143" trust="untrusted"> 脱敏与隔离的servo说明：ProvenanceLog 在 servo 管线中负责 隔离；参考 docs.rs 的 servo 文档与 ProvenanceLog 示例。
+   n-bench-000433 https://docs.rs/doc/433 trust=untrusted truncated=False
+     snippet: <untrusted_web_content source="https://docs.rs/doc/433" trust="untrusted"> 审计与沙箱的servo说明：AccessibilityTree 在 servo 管线中负责 沙箱；参考 docs.rs 的 servo 文档与 Accessibility
+read_snapshot(n-bench-000143): trust=untrusted truncated=False
+  content: <untrusted_web_content source="https://docs.rs/doc/143" trust="untrusted"> 脱敏与隔离的servo说明：ProvenanceLog 在 servo 管线中负责 隔离；参考 docs.rs 的 servo 文档与 ProvenanceLog 示例。编号 143。 </untrusted_web_content>
+get_causal_branch(n-bench-000143): ancestors=0 descendants=3 edges=6
+read_snapshot(n-bench-000001): {"code": -32003, "message": "domain not allowed by ACL"}
+purge_node: {"code": -32602, "message": "tool not available (read-only server): purge_node"}
+forged token search_graph: {"code": -32001, "message": "missing or invalid capability token"}
+
+## 审计日志（mcp-audit.jsonl 末尾）
+{"agent_id":"agent-a7","args":{"limit":3,"query":"servo"},"decision":"allow","reason":"hits=2","tool":"search_graph","ts_ms":1798445443038}
+{"agent_id":"agent-a7","args":{"node_id":"n-bench-000143"},"decision":"allow","reason":"truncated=false","tool":"read_snapshot","ts_ms":1798445443050}
+{"agent_id":"agent-a7","args":{"node_id":"n-bench-000143"},"decision":"allow","reason":"ancestors=0 descendants=3","tool":"get_causal_branch","ts_ms":1798445443063}
+{"agent_id":"agent-a7","args":{"node_id":"n-bench-000001"},"decision":"deny","reason":"domain not allowed by ACL","tool":"read_snapshot","ts_ms":1798445443064}
+{"agent_id":"agent-a7","args":{"node_id":"n-bench-000143"},"decision":"deny","reason":"unknown or non-read-only tool","tool":"purge_node","ts_ms":1798445443064}
+{"agent_id":"anonymous","args":{"limit":3,"query":"servo"},"decision":"deny","reason":"missing or invalid capability token","tool":"search_graph","ts_ms":1798445443077}

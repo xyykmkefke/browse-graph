@@ -57,6 +57,16 @@ enum Cmd {
         #[arg(long, default_value_t = 5)]
         n: usize,
     },
+    /// Gate 2 基准：生成 10,000 节点中英/技术混合数据集，测双模检索 p50/p95，
+    /// 并做删库后从 ledger.jsonl + cas/ 全量灾备重建演练
+    Bench {
+        #[arg(long, default_value_t = 10_000)]
+        nodes: usize,
+        #[arg(long, default_value_t = 200)]
+        queries: usize,
+        #[arg(long, default_value_t = 42)]
+        seed: u64,
+    },
 }
 
 fn main() {
@@ -77,6 +87,7 @@ fn run(cli: &Cli) -> Result<(), Box<dyn Error>> {
         Cmd::Stats => cmd_stats(root),
         Cmd::Rebuild => cmd_rebuild(root),
         Cmd::Tail { n } => cmd_tail(root, *n),
+        Cmd::Bench { nodes, queries, seed } => cmd_bench(root, *nodes, *queries, *seed),
     }
 }
 
@@ -536,6 +547,195 @@ fn cmd_tail(root: &Path, n: usize) -> Result<(), Box<dyn Error>> {
     let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
     for l in lines.iter().rev().take(n).rev() {
         println!("{l}");
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Gate 2 基准：10,000 节点混合数据集 + 双模检索延迟 + 删库全量灾备重建
+// ---------------------------------------------------------------------------
+
+fn percentile(sorted: &[f64], p: f64) -> f64 {
+    if sorted.is_empty() {
+        return 0.0;
+    }
+    let idx = ((sorted.len() as f64 - 1.0) * p).round() as usize;
+    sorted[idx.min(sorted.len() - 1)]
+}
+
+fn cmd_bench(root: &Path, nodes: usize, queries: usize, seed: u64) -> Result<(), Box<dyn Error>> {
+    use std::io::Write;
+    use std::time::Instant;
+
+    let cas = Cas::new(root);
+    let conn = gidx::open(root)?;
+    let ledger_path = root.join(gidx::LEDGER_FILE);
+    let mut seq = gidx::ledger_seq(&conn)?;
+
+    // 确定性 LCG（不引入 rand 依赖）
+    let mut state = seed
+        .wrapping_mul(6364136223846793005)
+        .wrapping_add(1442695040888963407);
+    let mut next = || {
+        state = state
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        (state >> 33) as usize
+    };
+
+    let zh_topics = [
+        "浏览器", "渲染管线", "内核", "沙箱", "因果图谱", "检索", "内存", "调度", "令牌", "脱敏",
+        "账本", "事件", "语义树", "窗口", "缓存", "隔离", "权限", "审计", "索引", "分词",
+    ];
+    let en_topics = [
+        "servo", "rendering", "sandbox", "pipeline", "ledger", "spool", "token", "acl",
+        "offscreen", "semantic", "snapshot", "replay", "cursor", "epoch", "shard", "cache",
+        "layout", "paint", "script", "worker",
+    ];
+    let code_idents = [
+        "OffscreenRenderingContext", "SetTrustedInputValue", "SessionPolicy", "SpoolWriter",
+        "AccessibilityTree", "PipelineId", "ImmutableOrigin", "LeaseEpoch", "GapMarker",
+        "PurgeTombstone", "RedactedNode", "VisitNode", "ProvenanceLog", "SemanticTreeHash",
+        "TextSimHash", "DomainAcl", "AuditLog", "McpServer", "SearchGraph", "ReadSnapshot",
+    ];
+    let domains = [
+        "docs.rs", "servo.org", "example.org", "wiki.example", "blog.example",
+        "rust-lang.org", "developer.mozilla.org", "github.com", "news.example", "forum.example",
+    ];
+
+    let t0 = Instant::now();
+    let mut ledger = std::io::BufWriter::new(
+        fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&ledger_path)?,
+    );
+    conn.execute_batch("BEGIN")?;
+    for i in 0..nodes {
+        let zh = zh_topics[next() % zh_topics.len()];
+        let zh2 = zh_topics[next() % zh_topics.len()];
+        let en = en_topics[next() % en_topics.len()];
+        let ident = code_idents[next() % code_idents.len()];
+        let domain = domains[next() % domains.len()];
+        let node_id = format!("n-bench-{i:06}");
+        let url = format!("https://{domain}/doc/{i}");
+        let title = format!("{zh} {en} {ident} 文档 #{i}");
+        let body = format!(
+            "{zh}与{zh2}的{en}说明：{ident} 在 {en} 管线中负责 {zh2}；参考 {domain} 的 {en} 文档与 {ident} 示例。编号 {i}。"
+        );
+        let hash = cas.put(body.as_bytes())?;
+        seq += 1;
+        let v = VisitRecord {
+            ledger_seq: seq,
+            node_id: node_id.clone(),
+            stream_id: "bench".into(),
+            producer_epoch: 1,
+            event_seq: (i as u64) + 1,
+            url: url.clone(),
+            canonical_url: url,
+            title,
+            text_hash: Some(hash),
+            semantic_hash: None,
+            actor: "human".into(),
+            lease_epoch: 1,
+            redacted: false,
+        };
+        writeln!(ledger, "{}", serde_json::to_string(&LedgerRecord::Visit(v.clone()))?)?;
+        gidx::insert_visit(&conn, &v, Some(&body))?;
+        if i > 0 {
+            let parent_idx = next() % i;
+            let parent = format!("n-bench-{parent_idx:06}");
+            seq += 1;
+            let e = EdgeRecord {
+                ledger_seq: seq,
+                from: node_id,
+                to: parent,
+                edge_type: "LINK_CLICK".into(),
+            };
+            writeln!(ledger, "{}", serde_json::to_string(&LedgerRecord::Edge(e.clone()))?)?;
+            gidx::insert_edge(&conn, &e)?;
+        }
+    }
+    conn.execute_batch("COMMIT")?;
+    gidx::set_ledger_seq(&conn, seq)?;
+    ledger.flush()?;
+    let gen_ms = t0.elapsed().as_secs_f64() * 1000.0;
+    println!(
+        "bench: dataset nodes={nodes} edges={} ledger_seq={seq} generated in {:.1} ms",
+        nodes.saturating_sub(1),
+        gen_ms
+    );
+
+    // 查询集：中文词 / 英文词 / 驼峰标识符 / 中英混合
+    let mut query_set: Vec<String> = Vec::new();
+    for t in zh_topics {
+        query_set.push(t.to_string());
+    }
+    for t in en_topics {
+        query_set.push(t.to_string());
+    }
+    for t in code_idents {
+        query_set.push(t.to_string());
+    }
+    for i in 0..queries {
+        let zh = zh_topics[i % zh_topics.len()];
+        let en = en_topics[(i * 7) % en_topics.len()];
+        query_set.push(format!("{zh} {en}"));
+    }
+
+    let mut latencies: Vec<f64> = Vec::with_capacity(query_set.len());
+    let mut hit_total = 0usize;
+    let mut cte_total = 0usize;
+    for q in &query_set {
+        let t = Instant::now();
+        let hits = gidx::search_with_acl(&conn, q, 10, None)?;
+        if let Some(h) = hits.first() {
+            let anc = gidx::ancestors(&conn, &h.node_id)?;
+            let dsc = gidx::descendants(&conn, &h.node_id)?;
+            cte_total += anc.len() + dsc.len();
+        }
+        let ms = t.elapsed().as_secs_f64() * 1000.0;
+        latencies.push(ms);
+        if !hits.is_empty() {
+            hit_total += 1;
+        }
+    }
+    latencies.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    let p50 = percentile(&latencies, 0.50);
+    let p95 = percentile(&latencies, 0.95);
+    let max = *latencies.last().unwrap_or(&0.0);
+    let mean = latencies.iter().sum::<f64>() / latencies.len().max(1) as f64;
+    let pass = p50 < 15.0 && p95 < 30.0;
+    println!(
+        "bench: queries={} hits={} cte_rows={} p50={:.3} ms p95={:.3} ms max={:.3} ms mean={:.3} ms → {} (target p50<15ms p95<30ms)",
+        latencies.len(),
+        hit_total,
+        cte_total,
+        p50,
+        p95,
+        max,
+        mean,
+        if pass { "PASS" } else { "FAIL" }
+    );
+
+    // 删库后从 ledger.jsonl + cas/ 全量灾备重建演练
+    let t = Instant::now();
+    let (_conn2, rep) = gidx::rebuild(root)?;
+    let rebuild_ms = t.elapsed().as_secs_f64() * 1000.0;
+    let conn2 = gidx::open(root)?;
+    let mut rebuilt_hits = 0usize;
+    for q in ["浏览器", "OffscreenRenderingContext", "servo"] {
+        let hits = gidx::search_with_acl(&conn2, q, 10, None)?;
+        if !hits.is_empty() {
+            rebuilt_hits += 1;
+        }
+    }
+    println!(
+        "bench: rebuild records={} nodes={} edges={} gaps={} provenance={} purged={} missing_cas={} in {:.1} ms; post-rebuild queries hit {}/3",
+        rep.records, rep.nodes, rep.edges, rep.gaps, rep.provenance, rep.purged, rep.missing_cas, rebuild_ms, rebuilt_hits
+    );
+    if !pass {
+        return Err("bench latency target not met (p50<15ms, p95<30ms)".into());
     }
     Ok(())
 }

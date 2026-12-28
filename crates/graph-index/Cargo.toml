@@ -8,5 +8,6 @@ description = "browse-graph · SQLite FTS5 索引 + 递归 CTE 图查询 + 全�
 [dependencies]
 rusqlite.workspace = true
 serde_json.workspace = true
+jieba-rs.workspace = true
 graph-dag = { path = "../graph-dag" }
 graph-cas = { path = "../graph-cas" }

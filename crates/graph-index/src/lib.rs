@@ -1,18 +1,25 @@
 //! graph-index — SQLite FTS5 索引 + 递归 CTE 图查询 + 全量灾备重建。
 //!
-//! 表：`nodes` / `edges`（child→parent 因果边）/ `gaps` / `provenance` / `fts5`。
-//! FTS5 用的是 `unicode61` 分词器，正文**入库前**由 [`tokenize`] 预分词（中文按二元组、ASCII 按词 + 驼峰拆），
-//! 所以检索侧也用同一个 [`tokenize`] 把 query 变成同样的 token 串。
+//! 表：`nodes` / `edges`（child→parent 因果边）/ `gaps` / `provenance` / `fts`（unicode61，预分词）/ `fts_tri`（trigram 兜底）。
+//! 双模混合分词（总书 2.5）：中文连续段交 `jieba-rs` 分词，非中文标识符按驼峰与符号边界（`_`、`::`、`/`、`.`、`-`）拆分并保留完整原词；
+//! 正文**入库前**由 [`tokenize`] 预分词后写入 `unicode61` FTS5，检索侧用同一个 [`tokenize`] 把 query 变成同样的 token 串；
+//! 无命中时依次回退 `trigram` FTS5 与 `LIKE`。
 
+use std::collections::HashSet;
 use std::error::Error;
 use std::fs;
 use std::path::Path;
+use std::sync::LazyLock;
 
 use graph_cas::Cas;
 use graph_dag::{
     EdgeRecord, GapMarkerRecord, LedgerRecord, ProvenanceRecord, VisitRecord,
 };
+use jieba_rs::Jieba;
 use rusqlite::{params, Connection, OptionalExtension};
+
+/// 全局 `jieba-rs` 实例（词典只加载一次）。
+static JIEBA: LazyLock<Jieba> = LazyLock::new(Jieba::new);
 
 pub const INDEX_FILE: &str = "index.sqlite";
 pub const LEDGER_FILE: &str = "ledger.jsonl";
@@ -72,6 +79,10 @@ pub fn ensure_schema(conn: &Connection) -> rusqlite::Result<()> {
             node_id UNINDEXED, url, title, body,
             tokenize = 'unicode61 remove_diacritics 2'
         );
+        CREATE VIRTUAL TABLE IF NOT EXISTS fts_tri USING fts5(
+            node_id UNINDEXED, url, title, body,
+            tokenize = 'trigram'
+        );
         "#,
     )
 }
@@ -112,61 +123,70 @@ fn is_cjk(c: char) -> bool {
     )
 }
 
-/// 统计：token 序列（小写；中文二元组；ASCII 词 + 驼峰拆分）
+/// 双模混合分词（总书 2.5）：
+/// - 中文连续段 → `jieba-rs` 精确模式分词（保留完整词，如「浏览器」「内核」）
+/// - 非中文标识符 → 按符号边界（`_`、`::`、`/`、`.`、`-`）与驼峰拆分，并保留完整原词
+/// - 全部小写
 pub fn tokenize(s: &str) -> Vec<String> {
+    fn flush_cjk(run: &mut String, out: &mut Vec<String>) {
+        if run.is_empty() {
+            return;
+        }
+        for tok in JIEBA.cut(run, false) {
+            let w = tok.word.trim();
+            if !w.is_empty() {
+                out.push(w.to_lowercase());
+            }
+        }
+        run.clear();
+    }
     fn flush_word(word: &mut String, out: &mut Vec<String>) {
         if word.is_empty() {
             return;
         }
         let lower = word.to_lowercase();
         out.push(lower.clone());
-        // 驼峰拆分：只在含大写字母的 ASCII 词上做
-        if word.chars().any(|c| c.is_ascii_uppercase()) {
-            let mut cur = String::new();
-            let mut parts: Vec<String> = Vec::new();
-            for (i, ch) in word.chars().enumerate() {
-                if ch.is_ascii_uppercase() && i > 0 && !cur.is_empty() {
+        // 符号边界 + 驼峰拆分（保留完整原词）
+        let mut parts: Vec<String> = Vec::new();
+        let mut cur = String::new();
+        let mut prev_lower = false;
+        for ch in word.chars() {
+            if matches!(ch, '_' | '-' | '/' | '.' | ':') {
+                if !cur.is_empty() {
                     parts.push(std::mem::take(&mut cur));
                 }
-                cur.push(ch);
+                prev_lower = false;
+                continue;
             }
-            if !cur.is_empty() {
-                parts.push(cur);
+            if ch.is_ascii_uppercase() && prev_lower && !cur.is_empty() {
+                parts.push(std::mem::take(&mut cur));
             }
-            if parts.len() > 1 {
-                for p in parts {
-                    out.push(p.to_lowercase());
+            cur.push(ch);
+            prev_lower = ch.is_ascii_lowercase() || ch.is_ascii_digit();
+        }
+        if !cur.is_empty() {
+            parts.push(cur);
+        }
+        if parts.len() > 1 {
+            for p in parts {
+                let p = p.to_lowercase();
+                if p != lower && !out.contains(&p) {
+                    out.push(p);
                 }
             }
         }
         word.clear();
     }
-    fn flush_cjk(run: &mut Vec<char>, out: &mut Vec<String>) {
-        if run.is_empty() {
-            return;
-        }
-        if run.len() == 1 {
-            out.push(run[0].to_string());
-        } else {
-            for w in run.windows(2) {
-                let mut t = String::new();
-                t.push(w[0]);
-                t.push(w[1]);
-                out.push(t);
-            }
-        }
-        run.clear();
-    }
 
     let mut out: Vec<String> = Vec::new();
     let mut word = String::new();
-    let mut cjk: Vec<char> = Vec::new();
+    let mut cjk = String::new();
 
     for ch in s.chars() {
         if is_cjk(ch) {
             flush_word(&mut word, &mut out);
             cjk.push(ch);
-        } else if ch.is_alphanumeric() {
+        } else if ch.is_alphanumeric() || matches!(ch, '_' | '-' | '/' | '.' | ':') {
             flush_cjk(&mut cjk, &mut out);
             word.push(ch);
         } else {
@@ -196,6 +216,16 @@ pub fn insert_visit(
     let snippet: String = body_text
         .map(|t| t.chars().take(120).collect::<String>())
         .unwrap_or_default();
+    // 只有已存在的节点才需要先删旧 FTS 条目（FTS5 的 node_id 是 UNINDEXED，DELETE 会全表扫）
+    let existed: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM nodes WHERE node_id = ?1)",
+        params![v.node_id],
+        |r| r.get(0),
+    )?;
+    if existed {
+        conn.execute("DELETE FROM fts WHERE node_id = ?1", params![v.node_id])?;
+        conn.execute("DELETE FROM fts_tri WHERE node_id = ?1", params![v.node_id])?;
+    }
     conn.execute(
         "INSERT OR REPLACE INTO nodes
             (node_id, stream_id, producer_epoch, event_seq, url, canonical_url, title,
@@ -218,7 +248,6 @@ pub fn insert_visit(
         ],
     )?;
 
-    conn.execute("DELETE FROM fts WHERE node_id = ?1", params![v.node_id])?;
     conn.execute(
         "INSERT INTO fts(node_id, url, title, body) VALUES (?1, ?2, ?3, ?4)",
         params![
@@ -226,6 +255,15 @@ pub fn insert_visit(
             fts_tokens(&v.canonical_url),
             fts_tokens(&v.title),
             fts_tokens(body_text.unwrap_or("")),
+        ],
+    )?;
+    conn.execute(
+        "INSERT INTO fts_tri(node_id, url, title, body) VALUES (?1, ?2, ?3, ?4)",
+        params![
+            v.node_id,
+            v.canonical_url,
+            v.title,
+            body_text.unwrap_or(""),
         ],
     )?;
     Ok(())
@@ -267,6 +305,7 @@ pub fn mark_purged(conn: &Connection, node_id: &str) -> rusqlite::Result<usize> 
     )?;
     // 正文块已被抹除：把它的全文检索条目也删掉（标题/URL 还在 nodes 表里）
     conn.execute("DELETE FROM fts WHERE node_id = ?1", params![node_id])?;
+    conn.execute("DELETE FROM fts_tri WHERE node_id = ?1", params![node_id])?;
     Ok(n)
 }
 
@@ -282,19 +321,32 @@ pub struct Hit {
     pub snippet: String,
 }
 
-/// FTS5 检索（query 用同一个 tokenize → 空格连接 → 隐式 AND）
-pub fn search(conn: &Connection, query: &str, limit: usize) -> rusqlite::Result<Vec<Hit>> {
-    let toks = tokenize(query);
-    if toks.is_empty() {
-        return Ok(vec![]);
+/// 从 URL 取小写主机名（域级 ACL 用）。
+pub fn domain_of(url: &str) -> Option<String> {
+    let rest = url.split_once("://").map(|(_, r)| r).unwrap_or(url);
+    let host = rest.split(['/', '?', '#']).next()?;
+    let host = host.rsplit('@').next()?;
+    let host = host.split(':').next()?;
+    if host.is_empty() {
+        None
+    } else {
+        Some(host.to_ascii_lowercase())
     }
-    let q = toks.join(" ");
-    let mut stmt = conn.prepare(
-        "SELECT n.node_id, n.url, n.title, n.body_snippet
-         FROM fts JOIN nodes n ON n.node_id = fts.node_id
-         WHERE fts MATCH ?1 ORDER BY rank LIMIT ?2",
-    )?;
-    let rows = stmt.query_map(params![q, limit as i64], |r| {
+}
+
+/// 域级 ACL：`allowed` 为 `None` 表示不限制；否则只保留主机名在集合内的命中。
+pub fn domain_allowed(url: &str, allowed: Option<&HashSet<String>>) -> bool {
+    match allowed {
+        None => true,
+        Some(set) => domain_of(url).is_some_and(|d| set.contains(&d)),
+    }
+}
+
+fn collect_hits(
+    stmt: &mut rusqlite::Statement<'_>,
+    params: impl rusqlite::Params,
+) -> rusqlite::Result<Vec<Hit>> {
+    let rows = stmt.query_map(params, |r| {
         Ok(Hit {
             node_id: r.get(0)?,
             url: r.get(1)?,
@@ -302,6 +354,113 @@ pub fn search(conn: &Connection, query: &str, limit: usize) -> rusqlite::Result<
             snippet: r.get(3)?,
         })
     })?;
+    rows.collect()
+}
+
+/// 双模检索：FTS5 `unicode61`（预分词）→ `trigram` 子串兜底 → `LIKE` 兜底。
+/// `allowed` 为域级 ACL（`None` = 不限制）。
+pub fn search(conn: &Connection, query: &str, limit: usize) -> rusqlite::Result<Vec<Hit>> {
+    search_with_acl(conn, query, limit, None)
+}
+
+pub fn search_with_acl(
+    conn: &Connection,
+    query: &str,
+    limit: usize,
+    allowed: Option<&HashSet<String>>,
+) -> rusqlite::Result<Vec<Hit>> {
+    let trimmed = query.trim();
+    if trimmed.is_empty() {
+        return Ok(vec![]);
+    }
+    // 域级 ACL 在 SQL 之后过滤：先多取一些候选，再按 ACL 过滤并截断到 limit
+    let fetch_limit = if allowed.is_some() {
+        limit.saturating_mul(20).max(200)
+    } else {
+        limit
+    };
+    let toks = tokenize(trimmed);
+    let mut hits: Vec<Hit> = Vec::new();
+    if !toks.is_empty() {
+        let q = toks.join(" ");
+        let mut stmt = conn.prepare(
+            "SELECT n.node_id, n.url, n.title, n.body_snippet
+             FROM fts JOIN nodes n ON n.node_id = fts.node_id
+             WHERE fts MATCH ?1 ORDER BY rank LIMIT ?2",
+        )?;
+        hits = collect_hits(&mut stmt, params![q, fetch_limit as i64])?;
+    }
+    if hits.is_empty() && trimmed.chars().count() >= 3 {
+        // trigram 子串兜底（把 query 作为短语匹配）
+        let phrase = format!("\"{}\"", trimmed.replace('"', "\"\""));
+        let mut stmt = conn.prepare(
+            "SELECT n.node_id, n.url, n.title, n.body_snippet
+             FROM fts_tri JOIN nodes n ON n.node_id = fts_tri.node_id
+             WHERE fts_tri MATCH ?1 ORDER BY rank LIMIT ?2",
+        )?;
+        hits = collect_hits(&mut stmt, params![phrase, fetch_limit as i64])?;
+    }
+    if hits.is_empty() {
+        // LIKE 兜底（短 query / 特殊符号）
+        let pat = format!("%{}%", trimmed.replace('%', "\\%").replace('_', "\\_"));
+        let mut stmt = conn.prepare(
+            "SELECT node_id, url, title, body_snippet FROM nodes
+             WHERE title LIKE ?1 ESCAPE '\\' OR body_snippet LIKE ?1 ESCAPE '\\' OR url LIKE ?1 ESCAPE '\\'
+             LIMIT ?2",
+        )?;
+        hits = collect_hits(&mut stmt, params![pat, fetch_limit as i64])?;
+    }
+    if let Some(allowed) = allowed {
+        hits.retain(|h| domain_allowed(&h.url, Some(allowed)));
+        hits.truncate(limit);
+    }
+    Ok(hits)
+}
+
+/// 节点元数据（MCP `read_snapshot` / `get_causal_branch` 用）。
+#[derive(Debug, Clone)]
+pub struct NodeInfo {
+    pub node_id: String,
+    pub url: String,
+    pub canonical_url: String,
+    pub title: String,
+    pub text_hash: Option<String>,
+    pub actor: String,
+    pub lease_epoch: u64,
+    pub redacted: bool,
+    pub purged: bool,
+    pub body_snippet: String,
+}
+
+pub fn node(conn: &Connection, node_id: &str) -> rusqlite::Result<Option<NodeInfo>> {
+    conn.query_row(
+        "SELECT node_id, url, canonical_url, title, text_hash, actor, lease_epoch, redacted, purged, body_snippet
+         FROM nodes WHERE node_id = ?1",
+        params![node_id],
+        |r| {
+            Ok(NodeInfo {
+                node_id: r.get(0)?,
+                url: r.get(1)?,
+                canonical_url: r.get(2)?,
+                title: r.get(3)?,
+                text_hash: r.get(4)?,
+                actor: r.get(5)?,
+                lease_epoch: r.get::<_, i64>(6)? as u64,
+                redacted: r.get::<_, i64>(7)? != 0,
+                purged: r.get::<_, i64>(8)? != 0,
+                body_snippet: r.get(9)?,
+            })
+        },
+    )
+    .optional()
+}
+
+/// 某节点的因果边：`(child, parent, edge_type)`，包含入边与出边。
+pub fn edges_for(conn: &Connection, node_id: &str) -> rusqlite::Result<Vec<(String, String, String)>> {
+    let mut stmt = conn.prepare(
+        "SELECT child, parent, edge_type FROM edges WHERE child = ?1 OR parent = ?1 ORDER BY child, parent",
+    )?;
+    let rows = stmt.query_map(params![node_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
     rows.collect()
 }
 
@@ -394,6 +553,8 @@ pub fn rebuild(root: &Path) -> Result<(Connection, RebuildReport), Box<dyn Error
             })
             .collect();
 
+        // 全量重建在一个事务里完成（否则 10k 节点逐条 autocommit 会非常慢）
+        conn.execute_batch("BEGIN")?;
         for rec in &recs {
             rep.records += 1;
             match rec {
@@ -434,6 +595,7 @@ pub fn rebuild(root: &Path) -> Result<(Connection, RebuildReport), Box<dyn Error
             }
             set_ledger_seq(&conn, rec.ledger_seq())?;
         }
+        conn.execute_batch("COMMIT")?;
     }
     Ok((conn, rep))
 }
@@ -444,9 +606,79 @@ mod tests {
 
     #[test]
     fn tokenize_mixed() {
-        assert_eq!(tokenize("Servo 浏览器"), vec!["servo", "浏览", "览器"]); // CJK 连续段按二元组
-        assert_eq!(tokenize("浏览器内核"), vec!["浏览", "览器", "器内", "内核"]);
-        assert_eq!(tokenize("字"), vec!["字"]); // 单字 run → 单字
-        assert!(tokenize("OffscreenRenderingContext").contains(&"rendering".to_string()));
+        // 中文连续段交 jieba-rs 分词
+        let t = tokenize("Servo 浏览器");
+        assert!(t.contains(&"servo".to_string()));
+        assert!(t.contains(&"浏览器".to_string()), "jieba should keep 浏览器: {t:?}");
+        // 中文词 + 技术词混合
+        let t = tokenize("浏览器内核渲染");
+        assert!(t.contains(&"浏览器".to_string()), "{t:?}");
+        assert!(t.contains(&"内核".to_string()), "{t:?}");
+        // 驼峰拆分并保留完整原词
+        let t = tokenize("OffscreenRenderingContext");
+        assert!(t.contains(&"offscreenrenderingcontext".to_string()), "{t:?}");
+        assert!(t.contains(&"rendering".to_string()), "{t:?}");
+        assert!(t.contains(&"context".to_string()), "{t:?}");
+        // 符号边界（_、::）拆分并保留完整原词
+        let t = tokenize("servo_constellation::sandboxing");
+        assert!(t.contains(&"servo_constellation::sandboxing".to_string()), "{t:?}");
+        assert!(t.contains(&"constellation".to_string()), "{t:?}");
+        assert!(t.contains(&"sandboxing".to_string()), "{t:?}");
+    }
+
+    #[test]
+    fn domain_helpers() {
+        assert_eq!(domain_of("https://Docs.RS/std?x=1"), Some("docs.rs".to_string()));
+        assert_eq!(domain_of("https://user@bank.example:8443/a"), Some("bank.example".to_string()));
+        assert_eq!(domain_of(""), None);
+        let allowed: HashSet<String> = ["docs.rs".to_string()].into_iter().collect();
+        assert!(domain_allowed("https://docs.rs/a", Some(&allowed)));
+        assert!(!domain_allowed("https://bank.example/a", Some(&allowed)));
+        assert!(domain_allowed("https://bank.example/a", None));
+    }
+
+    #[test]
+    fn search_fallbacks_and_acl() {
+        let dir = std::env::temp_dir().join(format!("graph_index_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let conn = open(&dir).unwrap();
+        let v = |id: &str, url: &str, title: &str| VisitRecord {
+            ledger_seq: 1,
+            node_id: id.into(),
+            stream_id: "s".into(),
+            producer_epoch: 1,
+            event_seq: 1,
+            url: url.into(),
+            canonical_url: url.into(),
+            title: title.into(),
+            text_hash: None,
+            semantic_hash: None,
+            actor: "human".into(),
+            lease_epoch: 1,
+            redacted: false,
+        };
+        insert_visit(&conn, &v("n1", "https://docs.rs/servo", "Servo 渲染管线"), Some("OffscreenRenderingContext 浏览器内核")).unwrap();
+        insert_visit(&conn, &v("n2", "https://bank.example/p", "私密页面"), Some("账户余额")).unwrap();
+
+        // FTS5 预分词命中
+        let hits = search(&conn, "浏览器", 10).unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].node_id, "n1");
+        // trigram 子串兜底（query 不在 jieba 词表里，但作为子串存在）
+        let hits = search(&conn, "RenderingContext", 10).unwrap();
+        assert!(hits.iter().any(|h| h.node_id == "n1"), "{hits:?}");
+        // LIKE 兜底（2 字符短 query，trigram 不适用）
+        let hits = search(&conn, "余额", 10).unwrap();
+        assert!(hits.iter().any(|h| h.node_id == "n2"), "{hits:?}");
+        // 域级 ACL 过滤
+        let allowed: HashSet<String> = ["docs.rs".to_string()].into_iter().collect();
+        let hits = search_with_acl(&conn, "浏览器", 10, Some(&allowed)).unwrap();
+        assert_eq!(hits.len(), 1);
+        let hits = search_with_acl(&conn, "余额", 10, Some(&allowed)).unwrap();
+        assert!(hits.is_empty());
+        // 节点元数据与边
+        let n = node(&conn, "n1").unwrap().unwrap();
+        assert_eq!(n.title, "Servo 渲染管线");
+        let _ = fs::remove_dir_all(&dir);
     }
 }

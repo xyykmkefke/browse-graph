@@ -1,0 +1,19 @@
+[package]
+name = "graph-mcp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "browse-graph · 认证级只读 MCP 服务端（域级 ACL / 审计 / 防注入定界标签 / 截断）"
+
+[[bin]]
+name = "browse-graph-mcp"
+path = "src/main.rs"
+
+[dependencies]
+graph-cas = { path = "../graph-cas" }
+graph-dag = { path = "../graph-dag" }
+graph-index = { path = "../graph-index" }
+rusqlite.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+clap.workspace = true
