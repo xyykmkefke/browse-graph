@@ -36,6 +36,12 @@ enum Cmd {
         query: String,
         #[arg(long, default_value_t = 10)]
         limit: usize,
+        /// 仅返回指定域名的命中（域级 ACL 过滤）
+        #[arg(long)]
+        domain: Option<String>,
+        /// 以 JSON 数组输出
+        #[arg(long)]
+        json: bool,
     },
     /// 因果谱系：某节点的祖先 + 后代
     Branch { node_id: String },
@@ -87,7 +93,9 @@ fn run(cli: &Cli) -> Result<(), Box<dyn Error>> {
     let root = &cli.root;
     match &cli.cmd {
         Cmd::Ingest { spool } => cmd_ingest(root, spool),
-        Cmd::Search { query, limit } => cmd_search(root, query, *limit),
+        Cmd::Search { query, limit, domain, json } => {
+            cmd_search(root, query, *limit, domain.as_deref(), *json)
+        },
         Cmd::Branch { node_id } => cmd_branch(root, node_id),
         Cmd::Gaps => cmd_gaps(root),
         Cmd::Stats => cmd_stats(root),
@@ -125,9 +133,29 @@ fn require_index(root: &Path) -> Result<Connection, Box<dyn Error>> {
     Ok(gidx::open(root)?)
 }
 
-fn cmd_search(root: &Path, query: &str, limit: usize) -> Result<(), Box<dyn Error>> {
+fn cmd_search(
+    root: &Path,
+    query: &str,
+    limit: usize,
+    domain: Option<&str>,
+    json: bool,
+) -> Result<(), Box<dyn Error>> {
     let conn = require_index(root)?;
-    let hits = gidx::search(&conn, query, limit)?;
+    let allowed: Option<std::collections::HashSet<String>> =
+        domain.map(|d| std::collections::HashSet::from([d.to_ascii_lowercase()]));
+    let hits = gidx::search_with_acl(&conn, query, limit, allowed.as_ref())?;
+    if json {
+        let arr: Vec<serde_json::Value> = hits
+            .iter()
+            .map(|h| {
+                serde_json::json!({
+                    "node_id": h.node_id, "title": h.title, "url": h.url, "snippet": h.snippet
+                })
+            })
+            .collect();
+        println!("{}", serde_json::to_string(&arr)?);
+        return Ok(());
+    }
     if hits.is_empty() {
         println!("(no hits for {query:?})");
         return Ok(());

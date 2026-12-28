@@ -66,7 +66,7 @@ crates/graph-cas      # simhash64（64 位 SimHash）+ hamming_distance
 crates/graph-index    # nodes.text_simhash（旧库自动 ALTER TABLE 迁移）+ near_duplicates + stream_watermarks
 crates/graph-ingest   # 从 bg-cli 抽出的消费管线：坏行跳过、CRC 失败不越过 ack、水位兜底幂等重放
 bin/browse-graphd     # 守护进程：--root / --spool / --interval-ms / --once / --max-rounds
-bin/bg-cli            # 新增 dups <node_id> --max-distance N、export --out <dir>（开放格式 Markdown/JSONL/manifest）、verify（ledger/index/CAS 完整性校验）
+bin/bg-cli            # 新增 dups <node_id> --max-distance N、export --out <dir>（开放格式 Markdown/JSONL/manifest）、verify（ledger/index/CAS 完整性校验）、search --domain <host> / --json
 crates/graph-ingest/tests/chaos.rs  # 4 个混沌回归测试
 ```
 
