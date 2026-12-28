@@ -20,6 +20,7 @@
 | T3 | Spool 中断写入（截断行 / 坏行 / CRC 失败） | 截断/坏 JSON 行计入 `bad_lines` 并跳过；CRC 失败计入 `crc_failures` 并**立即停止该 stream 消费，不越过坏事件写 ack**；修复后再次 ingest 从 ack 之后继续，坏事件之后的事件在修复前不被消费 |
 | T4 | `GAP_MARKER` 与 `producer_epoch` 回退 | `gap_marker` 事件写入 `gaps` 表（`stream_id, producer_epoch, from_seq, to_seq`）；producer 重启（epoch 递增、seq 归 1）后正常消费；迟到的旧 epoch 事件（order ≤ 当前水位）被幂等跳过，不污染图谱 |
 | T5 | 幂等重放 | 同一 Spool 重复 ingest：`events=0`、`acked_skipped=N`、`ledger.jsonl` 行数与索引统计不变；**ack 文件丢失**时以索引内 `stream_watermarks` 兜底，重放仍幂等并恢复 ack 文件 |
+| T6 | 开放格式导出（总书 2.6） | `bg-cli export --out <dir>` 写出 `nodes/<node_id>.md`（front matter + 正文；redacted/purged 不落正文）、`edges.jsonl`、`gaps.jsonl`、`provenance.jsonl`、`manifest.json`（`format=browse-graph-export-v1` + 计数 + `ledger_seq`） |
 
 ## 2. 结果记录
 
@@ -30,8 +31,9 @@
 | T3 | ☑ **通过** | 2026-12-28 | `cargo test -p graph-ingest --test chaos`（`interrupted_spool_truncated_line_and_crc_failure_stop_ack`）；`browse-graphd` 混沌实跑（见 §3） | 坏 Spool：`visits=2 crc_fail=1 bad_lines=1`，ack 停在 `event_seq=2`（坏事件 seq 4 及之后的 seq 5 均未消费）；修复后 `visits=3 skipped_acked=2`，ack 推进到 seq 5 |
 | T4 | ☑ **通过** | 2026-12-28 | `cargo test -p graph-ingest --test chaos`（`gap_marker_and_producer_epoch_rollover`） | `gaps=[("wv-2",1,3,5)]`；epoch 2 seq 1 正常消费并推进 ack；迟到 epoch 1 seq 6 被跳过（`visits=0`），节点 `stale` 不存在 |
 | T5 | ☑ **通过** | 2026-12-28 | `cargo test -p graph-ingest --test chaos`（`idempotent_replay_does_not_duplicate_ledger_or_index`、`preexisting_ack_skips_already_consumed_events`） | 重放 `events=0 acked_skipped=3`，账本 4 行不变；删 ack 后重放仍 `acked_skipped=3` 且 ack 文件恢复为 `(1,3)` |
+| T6 | ☑ **通过** | 2026-12-28 | `cargo test -p graph-index`（`export_writes_markdown_and_manifest`）；`bg-cli export` 实跑（§3） | 3 节点（含 1 redacted、1 purged）导出：purged 节点正文不落盘；`edges.jsonl`/`gaps.jsonl`/`provenance.jsonl`/`manifest.json` 齐全 |
 
-**结论**：☑ **通过**（T1–T5 全过，2026-12-28，`browse-graph` 侧）　☐ 不通过
+**结论**：☑ **通过**（T1–T6 全过，2026-12-28，`browse-graph` 侧）　☐ 不通过
 
 ---
 
@@ -42,11 +44,22 @@
 ```text
 graph-cas    3 passed  (含 simhash_near_duplicates)
 graph-dag    3 passed
-graph-index  4 passed  (含 near_duplicates_clusters_similar_text)
+graph-index  5 passed  (含 near_duplicates_clusters_similar_text、export_writes_markdown_and_manifest)
 graph-ingest tests/chaos.rs  4 passed
 graph-ledger 1 passed
 graph-mcp    2 passed + tests/gate2.rs 1 passed
-合计 18 passed / 0 failed
+合计 19 passed / 0 failed
+```
+
+**`bg-cli export` 实跑（对 `browserd-mcp` 写入的 `C:/tmp/g0-g3-root`）**
+
+```text
+export: nodes=3 redacted=1 purged=0 edges=0 gaps=0 provenance=0 → C:/tmp/g0-g3-export
+files: edges.jsonl gaps.jsonl manifest.json nodes/ provenance.jsonl
+nodes/n-mcp-000001.md: front matter (node_id/stream_id/producer_epoch/event_seq/url/title/text_hash/actor/lease_epoch/redacted/purged)
+  # Servo 文档
+  Servo 渲染管线与沙箱隔离 password=[REDACTED]
+manifest.json: {"format":"browse-graph-export-v1","ledger_seq":3,"nodes":3,"redacted":1,"purged":0,"edges":0,"gaps":0,"provenance":0}
 ```
 
 **`browse-graphd --once` 端到端（`samples/gen_spool.py` 合成 Spool）**

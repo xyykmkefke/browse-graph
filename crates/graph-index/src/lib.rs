@@ -693,6 +693,178 @@ pub fn rebuild(root: &Path) -> Result<(Connection, RebuildReport), Box<dyn Error
     Ok((conn, rep))
 }
 
+// ---------------------------------------------------------------------------
+// 开放格式导出：每节点 Markdown + edges/gaps/provenance JSONL + manifest.json
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Default)]
+pub struct ExportReport {
+    pub nodes: usize,
+    pub redacted: usize,
+    pub purged: usize,
+    pub edges: usize,
+    pub gaps: usize,
+    pub provenance: usize,
+}
+
+fn yaml_str(s: &str) -> String {
+    serde_json::to_string(s).unwrap_or_else(|_| "\"\"".to_string())
+}
+
+fn safe_filename(node_id: &str) -> String {
+    node_id
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+        .collect()
+}
+
+/// 导出为开放格式（可用 `ripgrep` / Obsidian / Git 直接管理）：
+/// `<out>/nodes/<node_id>.md`（front matter + 正文；redacted/purged 不落正文）、
+/// `<out>/edges.jsonl`、`<out>/gaps.jsonl`、`<out>/provenance.jsonl`、`<out>/manifest.json`。
+pub fn export(root: &Path, out: &Path) -> Result<ExportReport, Box<dyn Error>> {
+    let conn = open(root)?;
+    let cas = Cas::new(root);
+    fs::create_dir_all(out.join("nodes"))?;
+    let mut rep = ExportReport::default();
+
+    let mut stmt = conn.prepare(
+        "SELECT node_id, stream_id, producer_epoch, event_seq, url, canonical_url, title,
+                text_hash, semantic_hash, actor, lease_epoch, redacted, purged
+         FROM nodes ORDER BY node_id",
+    )?;
+    let rows = stmt.query_map([], |r| {
+        Ok((
+            r.get::<_, String>(0)?,
+            r.get::<_, String>(1)?,
+            r.get::<_, i64>(2)?,
+            r.get::<_, i64>(3)?,
+            r.get::<_, String>(4)?,
+            r.get::<_, String>(5)?,
+            r.get::<_, String>(6)?,
+            r.get::<_, Option<String>>(7)?,
+            r.get::<_, Option<String>>(8)?,
+            r.get::<_, String>(9)?,
+            r.get::<_, i64>(10)?,
+            r.get::<_, i64>(11)?,
+            r.get::<_, i64>(12)?,
+        ))
+    })?;
+    for row in rows {
+        let (
+            node_id,
+            stream_id,
+            epoch,
+            seq,
+            url,
+            canonical_url,
+            title,
+            text_hash,
+            semantic_hash,
+            actor,
+            lease_epoch,
+            redacted,
+            purged,
+        ) = row?;
+        let redacted = redacted != 0;
+        let purged = purged != 0;
+        let body = if redacted || purged {
+            None
+        } else {
+            match &text_hash {
+                Some(h) => cas.get_string(h)?,
+                None => None,
+            }
+        };
+        let mut md = String::new();
+        md.push_str("---\n");
+        md.push_str(&format!("node_id: {}\n", yaml_str(&node_id)));
+        md.push_str(&format!("stream_id: {}\n", yaml_str(&stream_id)));
+        md.push_str(&format!("producer_epoch: {epoch}\n"));
+        md.push_str(&format!("event_seq: {seq}\n"));
+        md.push_str(&format!("url: {}\n", yaml_str(&url)));
+        md.push_str(&format!("canonical_url: {}\n", yaml_str(&canonical_url)));
+        md.push_str(&format!("title: {}\n", yaml_str(&title)));
+        md.push_str(&format!("text_hash: {}\n", yaml_str(text_hash.as_deref().unwrap_or(""))));
+        md.push_str(&format!("semantic_hash: {}\n", yaml_str(semantic_hash.as_deref().unwrap_or(""))));
+        md.push_str(&format!("actor: {}\n", yaml_str(&actor)));
+        md.push_str(&format!("lease_epoch: {lease_epoch}\n"));
+        md.push_str(&format!("redacted: {redacted}\n"));
+        md.push_str(&format!("purged: {purged}\n"));
+        md.push_str("---\n\n");
+        let heading = if title.is_empty() { node_id.clone() } else { title.clone() };
+        md.push_str(&format!("# {heading}\n\n"));
+        if let Some(b) = &body {
+            md.push_str(b);
+            md.push('\n');
+        } else if redacted {
+            md.push_str("_(redacted: no-archive)_\n");
+        } else if purged {
+            md.push_str("_(purged: tombstone)_\n");
+        }
+        fs::write(out.join("nodes").join(format!("{}.md", safe_filename(&node_id))), md)?;
+        rep.nodes += 1;
+        if redacted {
+            rep.redacted += 1;
+        }
+        if purged {
+            rep.purged += 1;
+        }
+    }
+
+    let mut edges_out = String::new();
+    let mut stmt = conn.prepare("SELECT child, parent, edge_type FROM edges ORDER BY child, parent, edge_type")?;
+    let rows = stmt.query_map([], |r| {
+        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?))
+    })?;
+    for row in rows {
+        let (child, parent, edge_type) = row?;
+        edges_out.push_str(&serde_json::to_string(&serde_json::json!({
+            "child": child, "parent": parent, "edge_type": edge_type
+        }))?);
+        edges_out.push('\n');
+        rep.edges += 1;
+    }
+    fs::write(out.join("edges.jsonl"), edges_out)?;
+
+    let mut gaps_out = String::new();
+    for (stream, epoch, from, to) in gaps(&conn)? {
+        gaps_out.push_str(&serde_json::to_string(&serde_json::json!({
+            "stream_id": stream, "producer_epoch": epoch, "from_seq": from, "to_seq": to
+        }))?);
+        gaps_out.push('\n');
+        rep.gaps += 1;
+    }
+    fs::write(out.join("gaps.jsonl"), gaps_out)?;
+
+    let mut prov_out = String::new();
+    let mut stmt = conn.prepare("SELECT node_id, actor, action, lease_epoch FROM provenance ORDER BY node_id, actor, action")?;
+    let rows = stmt.query_map([], |r| {
+        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, i64>(3)?))
+    })?;
+    for row in rows {
+        let (node_id, actor, action, lease_epoch) = row?;
+        prov_out.push_str(&serde_json::to_string(&serde_json::json!({
+            "node_id": node_id, "actor": actor, "action": action, "lease_epoch": lease_epoch
+        }))?);
+        prov_out.push('\n');
+        rep.provenance += 1;
+    }
+    fs::write(out.join("provenance.jsonl"), prov_out)?;
+
+    let manifest = serde_json::json!({
+        "format": "browse-graph-export-v1",
+        "ledger_seq": ledger_seq(&conn)?,
+        "nodes": rep.nodes,
+        "redacted": rep.redacted,
+        "purged": rep.purged,
+        "edges": rep.edges,
+        "gaps": rep.gaps,
+        "provenance": rep.provenance,
+    });
+    fs::write(out.join("manifest.json"), serde_json::to_string_pretty(&manifest)?)?;
+    Ok(rep)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -810,6 +982,66 @@ mod tests {
         assert!(near_duplicates(&conn, "d", 64).unwrap().is_empty());
         // 不存在的节点
         assert!(near_duplicates(&conn, "missing", 3).unwrap().is_empty());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn export_writes_markdown_and_manifest() {
+        let dir = std::env::temp_dir().join(format!("graph_index_export_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let conn = open(&dir).unwrap();
+        let cas = Cas::new(&dir);
+        let v = |id: &str, url: &str, title: &str, redacted: bool| VisitRecord {
+            ledger_seq: 1,
+            node_id: id.into(),
+            stream_id: "s".into(),
+            producer_epoch: 1,
+            event_seq: 1,
+            url: url.into(),
+            canonical_url: url.into(),
+            title: title.into(),
+            text_hash: None,
+            semantic_hash: None,
+            actor: "human".into(),
+            lease_epoch: 1,
+            redacted,
+        };
+        let hash = cas.put("浏览器渲染管线正文".as_bytes()).unwrap();
+        let mut n1 = v("n1", "https://docs.rs/servo", "Servo 文档", false);
+        n1.text_hash = Some(hash);
+        insert_visit(&conn, &n1, Some("浏览器渲染管线正文")).unwrap();
+        insert_visit(&conn, &v("n2", "", "", true), None).unwrap();
+        insert_visit(&conn, &v("n3", "https://bank.example/p", "银行", false), Some("余额")).unwrap();
+        mark_purged(&conn, "n3").unwrap();
+        insert_edge(&conn, &EdgeRecord { ledger_seq: 2, from: "n1".into(), to: "n2".into(), edge_type: "LINK_CLICK".into() }).unwrap();
+        insert_gap(&conn, &GapMarkerRecord { ledger_seq: 3, stream_id: "s".into(), producer_epoch: 1, from_seq: 5, to_seq: 6 }).unwrap();
+        insert_provenance(&conn, &ProvenanceRecord { ledger_seq: 4, node_id: "n1".into(), actor: "human".into(), action: "LINK_CLICK".into(), lease_epoch: 1 }).unwrap();
+        drop(conn);
+
+        let out = dir.join("export");
+        let rep = export(&dir, &out).unwrap();
+        assert_eq!((rep.nodes, rep.redacted, rep.purged), (3, 1, 1));
+        assert_eq!((rep.edges, rep.gaps, rep.provenance), (1, 1, 1));
+
+        let md1 = fs::read_to_string(out.join("nodes").join("n1.md")).unwrap();
+        assert!(md1.contains("node_id: \"n1\""));
+        assert!(md1.contains("# Servo 文档"));
+        assert!(md1.contains("浏览器渲染管线正文"));
+        let md2 = fs::read_to_string(out.join("nodes").join("n2.md")).unwrap();
+        assert!(md2.contains("_(redacted: no-archive)_"));
+        let md3 = fs::read_to_string(out.join("nodes").join("n3.md")).unwrap();
+        assert!(md3.contains("_(purged: tombstone)_"));
+        assert!(!md3.contains("余额"), "purged body must not be exported");
+
+        let edges = fs::read_to_string(out.join("edges.jsonl")).unwrap();
+        assert!(edges.contains("\"child\":\"n1\"") && edges.contains("\"parent\":\"n2\""));
+        let gaps = fs::read_to_string(out.join("gaps.jsonl")).unwrap();
+        assert!(gaps.contains("\"from_seq\":5"));
+        let manifest: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(out.join("manifest.json")).unwrap()).unwrap();
+        assert_eq!(manifest["format"], "browse-graph-export-v1");
+        assert_eq!(manifest["nodes"], 3);
+        assert_eq!(manifest["edges"], 1);
         let _ = fs::remove_dir_all(&dir);
     }
 }

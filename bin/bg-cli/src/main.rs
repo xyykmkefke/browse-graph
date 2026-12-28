@@ -56,6 +56,11 @@ enum Cmd {
         #[arg(long, default_value_t = 3)]
         max_distance: u32,
     },
+    /// 开放格式导出：每节点 Markdown + edges/gaps/provenance JSONL + manifest.json
+    Export {
+        #[arg(long)]
+        out: PathBuf,
+    },
     /// Gate 2 基准：生成 10,000 节点中英/技术混合数据集，测双模检索 p50/p95，
     /// 并做删库后从 ledger.jsonl + cas/ 全量灾备重建演练
     Bench {
@@ -87,6 +92,7 @@ fn run(cli: &Cli) -> Result<(), Box<dyn Error>> {
         Cmd::Rebuild => cmd_rebuild(root),
         Cmd::Tail { n } => cmd_tail(root, *n),
         Cmd::Dups { node_id, max_distance } => cmd_dups(root, node_id, *max_distance),
+        Cmd::Export { out } => cmd_export(root, out),
         Cmd::Bench { nodes, queries, seed } => cmd_bench(root, *nodes, *queries, *seed),
     }
 }
@@ -191,6 +197,21 @@ fn cmd_dups(root: &Path, node_id: &str, max_distance: u32) -> Result<(), Box<dyn
     for (id, d) in dups {
         println!("  d={d}  {id}");
     }
+    Ok(())
+}
+
+fn cmd_export(root: &Path, out: &Path) -> Result<(), Box<dyn Error>> {
+    let rep = gidx::export(root, out)?;
+    println!(
+        "export: nodes={} redacted={} purged={} edges={} gaps={} provenance={} → {}",
+        rep.nodes,
+        rep.redacted,
+        rep.purged,
+        rep.edges,
+        rep.gaps,
+        rep.provenance,
+        out.display()
+    );
     Ok(())
 }
 
