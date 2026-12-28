@@ -1,6 +1,6 @@
 //! graph-mcp — browse-graph 认证级只读 MCP 服务端（总书 2.5 / Gate 2 第 2 项）。
 //!
-//! - 只读工具：`search_graph`、`get_causal_branch`、`read_snapshot`（无任何写工具）。
+//! - 只读工具：`search_graph`、`get_causal_branch`、`read_snapshot`、`list_gaps`、`graph_stats`（无任何写工具）。
 //! - 认证：外部 Agent 必须出示独立配置的令牌（`TokenRegistry`），身份由令牌解析，杜绝自报 `agent_id`。
 //! - 域级 ACL：每个令牌绑定允许的域名集合；检索与读取只返回集合内的节点，越权请求拒绝并审计。
 //! - 防注入：返回的网页内容先剥离系统指令角色格式，再截断到最大长度，最后包裹
@@ -271,7 +271,10 @@ impl McpServer {
             .map(|i| i.agent_id.clone())
             .unwrap_or_else(|| "anonymous".to_string());
 
-        if !matches!(name, "search_graph" | "get_causal_branch" | "read_snapshot") {
+        if !matches!(
+            name,
+            "search_graph" | "get_causal_branch" | "read_snapshot" | "list_gaps" | "graph_stats"
+        ) {
             self.audit(&agent_id, name, &args, "deny", "unknown or non-read-only tool");
             return Err((-32602, format!("tool not available (read-only server): {name}")));
         }
@@ -284,6 +287,8 @@ impl McpServer {
             "search_graph" => self.tool_search_graph(&identity, &args),
             "get_causal_branch" => self.tool_get_causal_branch(&identity, &args),
             "read_snapshot" => self.tool_read_snapshot(&identity, &args),
+            "list_gaps" => self.tool_list_gaps(&identity, &args),
+            "graph_stats" => self.tool_graph_stats(&identity, &args),
             _ => unreachable!(),
         }
     }
@@ -484,6 +489,59 @@ impl McpServer {
             "truncated": truncated,
         })))
     }
+
+    /// 列出因果缺口标记（只读）。缺口记录不含 URL，按令牌认证后整体返回。
+    fn tool_list_gaps(
+        &self,
+        identity: &AgentIdentity,
+        args: &Value,
+    ) -> Result<Value, (i64, String)> {
+        let gaps = gidx::gaps(&self.conn)
+            .map_err(|e| (-32603, format!("gaps query failed: {e}")))?;
+        self.audit(
+            &identity.agent_id,
+            "list_gaps",
+            args,
+            "allow",
+            &format!("gaps={}", gaps.len()),
+        );
+        let items: Vec<Value> = gaps
+            .into_iter()
+            .map(|(stream_id, producer_epoch, from_seq, to_seq)| {
+                json!({
+                    "stream_id": stream_id,
+                    "producer_epoch": producer_epoch,
+                    "from_seq": from_seq,
+                    "to_seq": to_seq,
+                })
+            })
+            .collect();
+        Ok(tool_result(json!({ "gaps": items, "count": items.len() })))
+    }
+
+    /// 图索引聚合计数（只读）。仅返回计数，不暴露节点内容或 URL。
+    fn tool_graph_stats(
+        &self,
+        identity: &AgentIdentity,
+        args: &Value,
+    ) -> Result<Value, (i64, String)> {
+        let (nodes, edges, gaps, provenance, purged) = gidx::stats(&self.conn)
+            .map_err(|e| (-32603, format!("stats query failed: {e}")))?;
+        self.audit(
+            &identity.agent_id,
+            "graph_stats",
+            args,
+            "allow",
+            &format!("nodes={nodes} edges={edges}"),
+        );
+        Ok(tool_result(json!({
+            "nodes": nodes,
+            "edges": edges,
+            "gaps": gaps,
+            "provenance": provenance,
+            "purged": purged,
+        })))
+    }
 }
 
 fn tool_result(structured: Value) -> Value {
@@ -528,6 +586,22 @@ pub fn tools_schema() -> Value {
                     "max_len": { "type": "integer", "minimum": 1 }
                 },
                 "required": ["node_id"]
+            }
+        },
+        {
+            "name": "list_gaps",
+            "description": "List causal gap markers (stream_id, producer_epoch, from_seq, to_seq) recorded in the local graph (read-only).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {}
+            }
+        },
+        {
+            "name": "graph_stats",
+            "description": "Return aggregate counts of the local graph index (nodes, edges, gaps, provenance, purged). Counts only; no page content or URLs (read-only).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {}
             }
         }
     ])

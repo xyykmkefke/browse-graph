@@ -3,7 +3,7 @@
 > 对应：总书 **第五部分 Gate 3**（`browse-graph` 可独立验证部分）+ **2.4 双哈希与近重复聚类** + **契约四 Spool 中断安全**
 > 前置：Gate 1 第 2 项（`c9d073f`）、Gate 2 第 2 项（`31e15ce`）已通过
 > 规则：只写证伪；每条判据 0/1 机器可判。
-> 状态：☑ **通过**（2026-12-28，browse-graph 侧 T1–T5）　☐ 不通过
+> 状态：☑ **通过**（2026-12-28，browse-graph 侧 T1–T8）　☐ 不通过
 
 ---
 
@@ -22,6 +22,7 @@
 | T5 | 幂等重放 | 同一 Spool 重复 ingest：`events=0`、`acked_skipped=N`、`ledger.jsonl` 行数与索引统计不变；**ack 文件丢失**时以索引内 `stream_watermarks` 兜底，重放仍幂等并恢复 ack 文件 |
 | T6 | 开放格式导出（总书 2.6） | `bg-cli export --out <dir>` 写出 `nodes/<node_id>.md`（front matter + 正文；redacted/purged 不落正文）、`edges.jsonl`、`gaps.jsonl`、`provenance.jsonl`、`manifest.json`（`format=browse-graph-export-v1` + 计数 + `ledger_seq`） |
 | T7 | 完整性校验（`bg-cli verify`） | 检测缺失 CAS 块、悬空边、redacted/purged 载荷泄漏、`ledger_seq` 与账本最大序号不一致；全部为 0 时输出 `OK` 并退出 0，否则 `FAIL` 并退出非 0 |
+| T8 | MCP 只读聚合工具（`list_gaps` / `graph_stats`） | `tools/list` 暴露 5 个只读工具（新增 `list_gaps`、`graph_stats`）；`list_gaps` 返回 `gaps` 表全部缺口（`stream_id/producer_epoch/from_seq/to_seq`）；`graph_stats` 返回聚合计数（`nodes/edges/gaps/provenance/purged`），不含 URL/正文；两者均需有效令牌（无令牌 `-32001`），允许/拒绝均写审计 |
 
 ## 2. 结果记录
 
@@ -34,8 +35,9 @@
 | T5 | ☑ **通过** | 2026-12-28 | `cargo test -p graph-ingest --test chaos`（`idempotent_replay_does_not_duplicate_ledger_or_index`、`preexisting_ack_skips_already_consumed_events`） | 重放 `events=0 acked_skipped=3`，账本 4 行不变；删 ack 后重放仍 `acked_skipped=3` 且 ack 文件恢复为 `(1,3)` |
 | T6 | ☑ **通过** | 2026-12-28 | `cargo test -p graph-index`（`export_writes_markdown_and_manifest`）；`bg-cli export` 实跑（§3） | 3 节点（含 1 redacted、1 purged）导出：purged 节点正文不落盘；`edges.jsonl`/`gaps.jsonl`/`provenance.jsonl`/`manifest.json` 齐全 |
 | T7 | ☑ **通过** | 2026-12-28 | `cargo test -p graph-index`（`verify_detects_integrity_problems`）；`bg-cli verify` 实跑（§3） | 注入缺失 CAS / 悬空边 / redacted 泄漏后分别检出 1/1/1 且 `ok=false`；干净图谱 `verify: ... → OK` |
+| T8 | ☑ **通过** | 2026-12-28 | `cargo test -p graph-mcp --test gate2`（`gate2_mcp_auth_acl_audit_and_anti_injection`） | `tools/list` 返回 5 个只读工具；`list_gaps` 返回 `s1 epoch=1 from=2 to=3`；`graph_stats` 返回 `nodes=2 edges=1 gaps=1 purged=0`；无令牌 `-32001`；审计含 `list_gaps`/`graph_stats` allow 记录 |
 
-**结论**：☑ **通过**（T1–T7 全过，2026-12-28，`browse-graph` 侧）　☐ 不通过
+**结论**：☑ **通过**（T1–T8 全过，2026-12-28，`browse-graph` 侧）　☐ 不通过
 
 ---
 
@@ -49,7 +51,7 @@ graph-dag    3 passed
 graph-index  6 passed  (含 near_duplicates_clusters_similar_text、export_writes_markdown_and_manifest、verify_detects_integrity_problems)
 graph-ingest tests/chaos.rs  4 passed
 graph-ledger 1 passed
-graph-mcp    2 passed + tests/gate2.rs 1 passed
+graph-mcp    2 passed + tests/gate2.rs 1 passed（含 5 个只读工具：search_graph / get_causal_branch / read_snapshot / list_gaps / graph_stats）
 合计 20 passed / 0 failed
 ```
 

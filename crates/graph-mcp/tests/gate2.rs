@@ -5,7 +5,7 @@ use std::fs;
 use std::path::PathBuf;
 
 use graph_cas::Cas;
-use graph_dag::{EdgeRecord, VisitRecord};
+use graph_dag::{EdgeRecord, GapMarkerRecord, VisitRecord};
 use graph_index as gidx;
 use graph_mcp::{AUDIT_FILE, McpServer, TokenRegistry, sanitize_untrusted};
 use serde_json::{Value, json};
@@ -53,6 +53,17 @@ fn seed(root: &PathBuf) {
         },
     )
     .unwrap();
+    gidx::insert_gap(
+        &conn,
+        &GapMarkerRecord {
+            ledger_seq: 4,
+            stream_id: "s1".into(),
+            producer_epoch: 1,
+            from_seq: 2,
+            to_seq: 3,
+        },
+    )
+    .unwrap();
 }
 
 fn registry() -> TokenRegistry {
@@ -95,7 +106,7 @@ fn gate2_mcp_auth_acl_audit_and_anti_injection() {
     assert!(reg.resolve("forged").is_none());
     assert_eq!(reg.resolve("tok-docs").unwrap().agent_id, "agent-a7");
 
-    // 2. initialize / tools/list：只暴露 3 个只读工具
+    // 2. initialize / tools/list：只暴露 5 个只读工具
     let mut server = McpServer::new(&root, reg.clone(), Some("tok-docs"), 2000).unwrap();
     let init = server
         .handle(&json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {} }))
@@ -110,7 +121,10 @@ fn gate2_mcp_auth_acl_audit_and_anti_injection() {
         .iter()
         .map(|t| t["name"].as_str().unwrap())
         .collect();
-    assert_eq!(names, vec!["search_graph", "get_causal_branch", "read_snapshot"]);
+    assert_eq!(
+        names,
+        vec!["search_graph", "get_causal_branch", "read_snapshot", "list_gaps", "graph_stats"]
+    );
 
     // 3. search_graph：只返回 ACL 允许域（docs.rs）的命中
     let resp = call(&mut server, 3, "search_graph", json!({ "query": "浏览器" }));
@@ -146,6 +160,23 @@ fn gate2_mcp_auth_acl_audit_and_anti_injection() {
     let resp = call(&mut server, 8, "read_snapshot", json!({ "node_id": "n-bank" }));
     assert_eq!(resp["error"]["code"], -32003, "{resp}");
 
+    // 5b. list_gaps / graph_stats：只读聚合视图，认证后可用
+    let resp = call(&mut server, 12, "list_gaps", json!({}));
+    let sc = &resp["result"]["structuredContent"];
+    assert_eq!(sc["count"], 1, "{resp}");
+    assert_eq!(sc["gaps"][0]["stream_id"], "s1");
+    assert_eq!(sc["gaps"][0]["from_seq"], 2);
+    assert_eq!(sc["gaps"][0]["to_seq"], 3);
+    let resp = call(&mut server, 13, "graph_stats", json!({}));
+    let sc = &resp["result"]["structuredContent"];
+    assert_eq!(sc["nodes"], 2, "{resp}");
+    assert_eq!(sc["edges"], 1);
+    assert_eq!(sc["gaps"], 1);
+    assert_eq!(sc["purged"], 0);
+    let mut anon_stats = McpServer::new(&root, reg.clone(), None, 2000).unwrap();
+    let resp = call(&mut anon_stats, 14, "graph_stats", json!({}));
+    assert_eq!(resp["error"]["code"], -32001, "{resp}");
+
     // 6. 只读面：未知/写工具一律拒绝
     let resp = call(&mut server, 9, "purge_node", json!({ "node_id": "n-docs" }));
     assert_eq!(resp["error"]["code"], -32602, "{resp}");
@@ -164,6 +195,8 @@ fn gate2_mcp_auth_acl_audit_and_anti_injection() {
     assert!(lines.iter().any(|l| l["tool"] == "search_graph" && l["decision"] == "allow" && l["agent_id"] == "agent-a7"));
     assert!(lines.iter().any(|l| l["tool"] == "read_snapshot" && l["decision"] == "deny" && l["reason"] == "domain not allowed by ACL"));
     assert!(lines.iter().any(|l| l["tool"] == "purge_node" && l["decision"] == "deny"));
+    assert!(lines.iter().any(|l| l["tool"] == "list_gaps" && l["decision"] == "allow" && l["agent_id"] == "agent-a7"));
+    assert!(lines.iter().any(|l| l["tool"] == "graph_stats" && l["decision"] == "allow" && l["agent_id"] == "agent-a7"));
     assert!(lines.iter().any(|l| l["agent_id"] == "anonymous" && l["decision"] == "deny"));
 
     // 9. 防注入纯函数：闭合标签转义、角色标记移除

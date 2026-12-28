@@ -1,7 +1,7 @@
 # browse-graph · 工作文件夹
 
 > **项目三**：本地优先因果浏览图谱与开放格式记忆引擎
-> **状态**：已立项（v3.4）·　**不依赖 Gate 0，可与 Gate 0 并行开工**　|　**Gate 1 第 2 项 ✔ 通过**（`c9d073f`）　|　**Gate 2 第 2 项 ✔ 通过**（2026-12-28）：双模检索 `p50 9.18ms / p95 10.55ms`、认证级域 ACL + 防注入只读 MCP、删库全量灾备重建，详 [`docs/gate2-探针清单.md`](docs/gate2-探针清单.md)　|　**Gate 3（browse-graph 侧）✔ 通过**（2026-12-28）：`text_simhash` 近重复聚类、`browse-graphd` 守护进程、Spool 混沌回归（截断/坏行/CRC 不越过 ack、`GAP_MARKER`、`producer_epoch` 回退、幂等重放），详 [`docs/gate3-探针清单.md`](docs/gate3-探针清单.md)
+> **状态**：已立项（v3.4）·　**不依赖 Gate 0，可与 Gate 0 并行开工**　|　**Gate 1 第 2 项 ✔ 通过**（`c9d073f`）　|　**Gate 2 第 2 项 ✔ 通过**（2026-12-28）：双模检索 `p50 9.18ms / p95 10.55ms`、认证级域 ACL + 防注入只读 MCP、删库全量灾备重建，详 [`docs/gate2-探针清单.md`](docs/gate2-探针清单.md)　|　**Gate 3（browse-graph 侧）✔ 通过**（2026-12-28）：`text_simhash` 近重复聚类、`browse-graphd` 守护进程、Spool 混沌回归（截断/坏行/CRC 不越过 ack、`GAP_MARKER`、`producer_epoch` 回退、幂等重放）、MCP 只读聚合工具 `list_gaps`/`graph_stats`，详 [`docs/gate3-探针清单.md`](docs/gate3-探针清单.md)
 > **立项书**：[立项说明书.md](立项说明书.md)　|　总书：[co-driving-browser/00-总书/个人人机共驾浏览器集群-立项总书-v3.4.md](https://github.com/xyykmkefke/co-driving-browser/blob/main/00-总书/个人人机共驾浏览器集群-立项总书-v3.4.md)
 
 - **交付形态**：后台守护进程 `browse-graphd` + CLI `bg-cli` + 只读 MCP Server `browse-graph-mcp`
@@ -68,9 +68,10 @@ crates/graph-ingest   # 从 bg-cli 抽出的消费管线：坏行跳过、CRC �
 bin/browse-graphd     # 守护进程：--root / --spool / --interval-ms / --once / --max-rounds
 bin/bg-cli            # 新增 dups <node_id> --max-distance N、export --out <dir>（开放格式 Markdown/JSONL/manifest）、verify（ledger/index/CAS 完整性校验）、search --domain <host> / --json
 crates/graph-ingest/tests/chaos.rs  # 4 个混沌回归测试
+crates/graph-mcp       # 新增只读工具 list_gaps（缺口列表）/ graph_stats（聚合计数），tools/list 共 5 个只读工具，认证 + 审计
 ```
 
-实跑：`browse-graphd --once` 消费 13 事件 → `visits=8 redacted=1 edges=7 (rejected 1) gaps=1 purged=1 ledger_seq=19`，第二轮无输出（幂等）；坏 Spool（截断行 + 坏 CRC + 坏事件之后还有正常事件）→ `visits=2 crc_fail=1 bad_lines=1`，ack 停在坏事件之前（seq 2），修复后 `visits=3 skipped_acked=2`，ack 推进到 seq 5；`dups n-wv1-0002 --max-distance 24` 命中 `n-ag1-0001`（d=24）；`bg-cli export --out C:/tmp/g0-g3-export` 导出 3 节点（含 1 redacted）+ `edges/gaps/provenance.jsonl` + `manifest.json`（`format=browse-graph-export-v1`）；`bg-cli verify` 输出 `missing_cas=0 orphan_edges=0 redacted_leaks=0 purged_leaks=0 ledger_seq_mismatch=false → OK`。
+实跑：`browse-graphd --once` 消费 13 事件 → `visits=8 redacted=1 edges=7 (rejected 1) gaps=1 purged=1 ledger_seq=19`，第二轮无输出（幂等）；坏 Spool（截断行 + 坏 CRC + 坏事件之后还有正常事件）→ `visits=2 crc_fail=1 bad_lines=1`，ack 停在坏事件之前（seq 2），修复后 `visits=3 skipped_acked=2`，ack 推进到 seq 5；`dups n-wv1-0002 --max-distance 24` 命中 `n-ag1-0001`（d=24）；`bg-cli export --out C:/tmp/g0-g3-export` 导出 3 节点（含 1 redacted）+ `edges/gaps/provenance.jsonl` + `manifest.json`（`format=browse-graph-export-v1`）；`bg-cli verify` 输出 `missing_cas=0 orphan_edges=0 redacted_leaks=0 purged_leaks=0 ledger_seq_mismatch=false → OK`；`browse-graph-mcp` `tools/list` 返回 5 个只读工具（`search_graph` / `get_causal_branch` / `read_snapshot` / `list_gaps` / `graph_stats`），`list_gaps`/`graph_stats` 无令牌 `-32001`、允许与拒绝均写审计。
 
 **还没做的**：`servo-core` 侧 Gate 3 项（`browserd-mcp` 完整适配器、Handoff Dock、Split & Delegate、WPT 回归等）与 `human-shell` 侧项；真实浏览器长跑下 `kill -9` 进程级混沌。
 
