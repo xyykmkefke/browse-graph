@@ -93,6 +93,94 @@ pub fn normalize_text(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+// ---------------------------------------------------------------------------
+// 近重复聚类：text_simhash（64 位 SimHash 指纹，独立于 text_content_hash）
+// ---------------------------------------------------------------------------
+
+/// FNV-1a 64 位哈希（SimHash 的特征哈希）。
+fn fnv1a64(bytes: &[u8]) -> u64 {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in bytes {
+        hash ^= *b as u64;
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    hash
+}
+
+/// 文本特征：ASCII 词（小写）+ CJK 字符二元组 + 字符三元组（跨空白折叠）。
+fn simhash_features(text: &str) -> Vec<String> {
+    let lower = text.to_lowercase();
+    let mut feats: Vec<String> = Vec::new();
+    let mut word = String::new();
+    let mut cjk: Vec<char> = Vec::new();
+    let mut flush_word = |word: &mut String, feats: &mut Vec<String>| {
+        if !word.is_empty() {
+            feats.push(std::mem::take(word));
+        }
+    };
+    let mut flush_cjk = |cjk: &mut Vec<char>, feats: &mut Vec<String>| {
+        if cjk.len() == 1 {
+            feats.push(cjk[0].to_string());
+        } else {
+            for w in cjk.windows(2) {
+                let mut t = String::new();
+                t.push(w[0]);
+                t.push(w[1]);
+                feats.push(t);
+            }
+        }
+        cjk.clear();
+    };
+    for ch in lower.chars() {
+        let is_cjk = matches!(ch as u32,
+            0x3040..=0x30FF | 0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0xAC00..=0xD7AF | 0xF900..=0xFAFF);
+        if is_cjk {
+            flush_word(&mut word, &mut feats);
+            cjk.push(ch);
+        } else if ch.is_alphanumeric() {
+            flush_cjk(&mut cjk, &mut feats);
+            word.push(ch);
+        } else {
+            flush_word(&mut word, &mut feats);
+            flush_cjk(&mut cjk, &mut feats);
+        }
+    }
+    flush_word(&mut word, &mut feats);
+    flush_cjk(&mut cjk, &mut feats);
+    feats
+}
+
+/// 64 位 SimHash 指纹（近重复聚类用；与 `text_content_hash` 精确哈希分开存放）。
+pub fn simhash64(text: &str) -> u64 {
+    let mut votes = [0i32; 64];
+    let feats = simhash_features(text);
+    if feats.is_empty() {
+        return 0;
+    }
+    for feat in &feats {
+        let h = fnv1a64(feat.as_bytes());
+        for (bit, vote) in votes.iter_mut().enumerate() {
+            if (h >> bit) & 1 == 1 {
+                *vote += 1;
+            } else {
+                *vote -= 1;
+            }
+        }
+    }
+    let mut out: u64 = 0;
+    for (bit, vote) in votes.iter().enumerate() {
+        if *vote > 0 {
+            out |= 1u64 << bit;
+        }
+    }
+    out
+}
+
+/// 两个 SimHash 指纹的汉明距离（0..=64）。
+pub fn hamming_distance(a: u64, b: u64) -> u32 {
+    (a ^ b).count_ones()
+}
+
 /// 内容寻址块存储
 #[derive(Clone, Debug)]
 pub struct Cas {
@@ -176,5 +264,22 @@ mod tests {
             sha256_hex(b""),
             "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
         );
+    }
+
+    #[test]
+    fn simhash_near_duplicates() {
+        let a = "Servo 渲染管线与浏览器内核的沙箱隔离说明：OffscreenRenderingContext 在管线中负责渲染。";
+        let b = "Servo 渲染管线与浏览器内核的沙箱隔离说明：OffscreenRenderingContext 在管线中负责渲染！";
+        let c = "完全不同的内容：今天天气不错，适合去公园散步，顺便买点水果。";
+        let ha = simhash64(a);
+        let hb = simhash64(b);
+        let hc = simhash64(c);
+        assert_eq!(ha, simhash64(a));
+        // 几乎相同的文本 → 汉明距离很小
+        assert!(hamming_distance(ha, hb) <= 3, "near-dup distance = {}", hamming_distance(ha, hb));
+        // 无关文本 → 汉明距离明显更大
+        assert!(hamming_distance(ha, hc) > 10, "unrelated distance = {}", hamming_distance(ha, hc));
+        assert_eq!(hamming_distance(ha, ha), 0);
+        assert_eq!(simhash64(""), 0);
     }
 }

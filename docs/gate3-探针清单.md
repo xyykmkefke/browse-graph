@@ -1,0 +1,87 @@
+# Gate 3 探针清单（`browse-graph` 侧）—— 近重复聚类、守护进程与 Spool 混沌回归
+
+> 对应：总书 **第五部分 Gate 3**（`browse-graph` 可独立验证部分）+ **2.4 双哈希与近重复聚类** + **契约四 Spool 中断安全**
+> 前置：Gate 1 第 2 项（`c9d073f`）、Gate 2 第 2 项（`31e15ce`）已通过
+> 规则：只写证伪；每条判据 0/1 机器可判。
+> 状态：☑ **通过**（2026-12-28，browse-graph 侧 T1–T5）　☐ 不通过
+
+---
+
+## 0. 一句话目标
+
+证明或证伪：`browse-graph` 在 Spool 写入中断（截断行 / 坏行 / CRC 失败）、`GAP_MARKER`、`producer_epoch` 回退与重复重放等混沌场景下不丢已 ack 事件、不越过坏事件推进 ack、不重复写账本；`text_simhash` 近重复聚类可用；`browse-graphd` 守护进程可独立轮询 Spool 完成消费。
+
+## 1. 判据与探针表
+
+| ID | 问的问题 | 0/1 判据 |
+| --- | --- | --- |
+| T1 | `text_simhash` 近重复聚类 | `graph_cas::simhash64`（64 位 SimHash，独立于 `text_content_hash`）+ `hamming_distance`；`nodes.text_simhash` 入库（旧库自动 `ALTER TABLE` 迁移）；`graph_index::near_duplicates(conn, node_id, max_distance)` 返回汉明距离 ≤ 阈值的其它节点（排除自身/已抹除/无指纹）；`bg-cli dups <node_id> --max-distance N` 可查 |
+| T2 | `browse-graphd` 守护进程 | 独立二进制 `browse-graphd --root <dir> --spool <dir> [--interval-ms N] [--once] [--max-rounds N]`，轮询 Spool 自动 ingest 并原子推进 ack；`--once` 单轮退出；重复轮询无新事件时静默（幂等） |
+| T3 | Spool 中断写入（截断行 / 坏行 / CRC 失败） | 截断/坏 JSON 行计入 `bad_lines` 并跳过；CRC 失败计入 `crc_failures` 并**立即停止该 stream 消费，不越过坏事件写 ack**；修复后再次 ingest 从 ack 之后继续，坏事件之后的事件在修复前不被消费 |
+| T4 | `GAP_MARKER` 与 `producer_epoch` 回退 | `gap_marker` 事件写入 `gaps` 表（`stream_id, producer_epoch, from_seq, to_seq`）；producer 重启（epoch 递增、seq 归 1）后正常消费；迟到的旧 epoch 事件（order ≤ 当前水位）被幂等跳过，不污染图谱 |
+| T5 | 幂等重放 | 同一 Spool 重复 ingest：`events=0`、`acked_skipped=N`、`ledger.jsonl` 行数与索引统计不变；**ack 文件丢失**时以索引内 `stream_watermarks` 兜底，重放仍幂等并恢复 ack 文件 |
+
+## 2. 结果记录
+
+| 探针 | 结果 | 日期 | 证据 | 备注 |
+| --- | --- | --- | --- | --- |
+| T1 | ☑ **通过** | 2026-12-28 | `cargo test -p graph-cas`（`simhash_near_duplicates`）、`cargo test -p graph-index`（`near_duplicates_clusters_similar_text`）；`bg-cli dups` 实跑 | 近似文本汉明距离 ≤ 3，无关文本 > 10；`dups n-wv1-0002 --max-distance 24` 命中 `n-ag1-0001`（d=24） |
+| T2 | ☑ **通过** | 2026-12-28 | `browse-graphd --once` 实跑（见 §3） | 13 事件 → `visits=8 redacted=1 edges=7 (rejected 1) provenance=1 gaps=1 purged=1 ledger_seq=19`；第二轮无输出（幂等） |
+| T3 | ☑ **通过** | 2026-12-28 | `cargo test -p graph-ingest --test chaos`（`interrupted_spool_truncated_line_and_crc_failure_stop_ack`）；`browse-graphd` 混沌实跑（见 §3） | 坏 Spool：`visits=2 crc_fail=1 bad_lines=1`，ack 停在 `event_seq=2`（坏事件 seq 4 及之后的 seq 5 均未消费）；修复后 `visits=3 skipped_acked=2`，ack 推进到 seq 5 |
+| T4 | ☑ **通过** | 2026-12-28 | `cargo test -p graph-ingest --test chaos`（`gap_marker_and_producer_epoch_rollover`） | `gaps=[("wv-2",1,3,5)]`；epoch 2 seq 1 正常消费并推进 ack；迟到 epoch 1 seq 6 被跳过（`visits=0`），节点 `stale` 不存在 |
+| T5 | ☑ **通过** | 2026-12-28 | `cargo test -p graph-ingest --test chaos`（`idempotent_replay_does_not_duplicate_ledger_or_index`、`preexisting_ack_skips_already_consumed_events`） | 重放 `events=0 acked_skipped=3`，账本 4 行不变；删 ack 后重放仍 `acked_skipped=3` 且 ack 文件恢复为 `(1,3)` |
+
+**结论**：☑ **通过**（T1–T5 全过，2026-12-28，`browse-graph` 侧）　☐ 不通过
+
+---
+
+## 3. 实测记录（2026-12-28）
+
+**工作区测试（`build.bat test --workspace`）**
+
+```text
+graph-cas    3 passed  (含 simhash_near_duplicates)
+graph-dag    3 passed
+graph-index  4 passed  (含 near_duplicates_clusters_similar_text)
+graph-ingest tests/chaos.rs  4 passed
+graph-ledger 1 passed
+graph-mcp    2 passed + tests/gate2.rs 1 passed
+合计 18 passed / 0 failed
+```
+
+**`browse-graphd --once` 端到端（`samples/gen_spool.py` 合成 Spool）**
+
+```text
+wrote 11 events to C:/tmp/bg-gate3-spool/wv-7d1 + 2 to C:/tmp/bg-gate3-spool/agent-9c2
+browse-graphd: round 1 ingest: events=13 visits=8 redacted=1 edges=7 (rejected 1) provenance=1 gaps=1 purged=1 skipped_acked=0 crc_fail=0 bad_lines=0 unknown_kind=0 → ledger_seq=19
+(round 2: 无输出 = 无新事件)
+stats: nodes=9 edges=7 gaps=1 provenance=1 purged=1 ledger_seq=19
+gaps: 1
+  wv-7d1 epoch=2 from_seq=8 to_seq=9
+dups n-wv1-0002 --max-distance 24: near-duplicates of n-wv1-0002 (hamming ≤ 24): 1
+  d=24  n-ag1-0001
+ack: {"stream_id":"agent-9c2","producer_epoch":1,"event_seq":2}
+     {"stream_id":"wv-7d1","producer_epoch":2,"event_seq":13}
+```
+
+**Spool 混沌实跑（`C:/tmp/bg-gate3-chaos.py`：截断行 + 坏 CRC 事件 + 坏事件之后的正常事件）**
+
+```text
+round 1 (broken spool):
+  browse-graphd: round 1 ingest: events=2 visits=2 ... crc_fail=1 bad_lines=1 ... → ledger_seq=2
+  ack: {"stream_id":"wv-chaos","producer_epoch":1,"event_seq":2}   # 停在坏事件之前
+  stats: nodes=2 ... ledger_seq=2
+round 2 (repaired spool):
+  browse-graphd: round 1 ingest: events=3 visits=3 ... skipped_acked=2 crc_fail=0 bad_lines=0 ... → ledger_seq=5
+  ack: {"stream_id":"wv-chaos","producer_epoch":1,"event_seq":5}
+  stats: nodes=5 ... ledger_seq=5
+  search 第五条 → c5  第五条  —  https://docs.rs/c5
+```
+
+---
+
+## 4. 未覆盖 / 边界（不虚报）
+
+- 本清单只覆盖 `browse-graph` 侧。总书 Gate 3 的 `servo-core` 侧项（`browserd-mcp` 完整适配器、Handoff Dock、Split & Delegate、WPT 回归等）与 `human-shell` 侧项不在本清单范围。
+- 混沌回归是确定性故障注入（截断行 / 坏 CRC / 乱序 / 重放 / ack 丢失），未做真实浏览器长跑下 `kill -9` 进程级混沌。
+- `text_simhash` 的 `near_duplicates` 为全表扫描（10k 节点内可接受），未做分桶/LSH 加速。

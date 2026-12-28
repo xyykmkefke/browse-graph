@@ -14,6 +14,7 @@ graph-cas = { path = "../../crates/graph-cas" }
 graph-dag = { path = "../../crates/graph-dag" }
 graph-ledger = { path = "../../crates/graph-ledger" }
 graph-index = { path = "../../crates/graph-index" }
+graph-ingest = { path = "../../crates/graph-ingest" }
 clap.workspace = true
 serde_json.workspace = true
 rusqlite.workspace = true

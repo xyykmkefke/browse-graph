@@ -5,8 +5,10 @@ members = [
     "crates/graph-dag",
     "crates/graph-ledger",
     "crates/graph-index",
+    "crates/graph-ingest",
     "crates/graph-mcp",
     "bin/bg-cli",
+    "bin/browse-graphd",
 ]
 
 [workspace.package]

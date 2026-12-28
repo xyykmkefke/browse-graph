@@ -1,0 +1,14 @@
+[package]
+name = "browse-graphd"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "browse-graph 常驻守护进程：轮询 Spool → 自动 ingest → 原子 ack"
+
+[[bin]]
+name = "browse-graphd"
+path = "src/main.rs"
+
+[dependencies]
+graph-ingest = { path = "../../crates/graph-ingest" }
+clap.workspace = true

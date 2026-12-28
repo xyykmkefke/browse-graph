@@ -50,6 +50,7 @@ pub fn ensure_schema(conn: &Connection) -> rusqlite::Result<()> {
             title TEXT NOT NULL DEFAULT '',
             text_hash TEXT,
             semantic_hash TEXT,
+            text_simhash INTEGER,
             actor TEXT NOT NULL DEFAULT '',
             lease_epoch INTEGER NOT NULL DEFAULT 0,
             redacted INTEGER NOT NULL DEFAULT 0,
@@ -75,6 +76,11 @@ pub fn ensure_schema(conn: &Connection) -> rusqlite::Result<()> {
             action TEXT NOT NULL,
             lease_epoch INTEGER NOT NULL DEFAULT 0
         );
+        CREATE TABLE IF NOT EXISTS stream_watermarks (
+            stream_id TEXT PRIMARY KEY,
+            producer_epoch INTEGER NOT NULL,
+            event_seq INTEGER NOT NULL
+        );
         CREATE VIRTUAL TABLE IF NOT EXISTS fts USING fts5(
             node_id UNINDEXED, url, title, body,
             tokenize = 'unicode61 remove_diacritics 2'
@@ -84,7 +90,17 @@ pub fn ensure_schema(conn: &Connection) -> rusqlite::Result<()> {
             tokenize = 'trigram'
         );
         "#,
-    )
+    )?;
+    // 旧库迁移：补 text_simhash 列（近重复聚类指纹）
+    let has_simhash: bool = conn
+        .prepare("PRAGMA table_info(nodes)")?
+        .query_map([], |r| r.get::<_, String>(1))?
+        .filter_map(Result::ok)
+        .any(|name| name == "text_simhash");
+    if !has_simhash {
+        conn.execute("ALTER TABLE nodes ADD COLUMN text_simhash INTEGER", [])?;
+    }
+    Ok(())
 }
 
 // ---------------------------------------------------------------------------
@@ -226,11 +242,14 @@ pub fn insert_visit(
         conn.execute("DELETE FROM fts WHERE node_id = ?1", params![v.node_id])?;
         conn.execute("DELETE FROM fts_tri WHERE node_id = ?1", params![v.node_id])?;
     }
+    let simhash: Option<i64> = body_text
+        .filter(|t| !t.trim().is_empty())
+        .map(|t| graph_cas::simhash64(t) as i64);
     conn.execute(
         "INSERT OR REPLACE INTO nodes
             (node_id, stream_id, producer_epoch, event_seq, url, canonical_url, title,
-             text_hash, semantic_hash, actor, lease_epoch, redacted, body_snippet)
-         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)",
+             text_hash, semantic_hash, text_simhash, actor, lease_epoch, redacted, body_snippet)
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14)",
         params![
             v.node_id,
             v.stream_id,
@@ -241,6 +260,7 @@ pub fn insert_visit(
             v.title,
             v.text_hash,
             v.semantic_hash,
+            simhash,
             v.actor,
             v.lease_epoch as i64,
             if v.redacted { 1 } else { 0 },
@@ -500,6 +520,78 @@ pub fn gaps(conn: &Connection) -> rusqlite::Result<Vec<(String, i64, i64, i64)>>
     rows.collect()
 }
 
+/// 每个 stream 已消费事件的最高偏序水位 `(producer_epoch, event_seq)`（幂等重放用）。
+pub fn stream_watermark(conn: &Connection, stream_id: &str) -> rusqlite::Result<Option<(u64, u64)>> {
+    conn.query_row(
+        "SELECT producer_epoch, event_seq FROM stream_watermarks WHERE stream_id = ?1",
+        [stream_id],
+        |r| {
+            let e: i64 = r.get(0)?;
+            let s: i64 = r.get(1)?;
+            Ok(((e as u64), (s as u64)))
+        },
+    )
+    .optional()
+}
+
+/// 单调推进某 stream 的消费水位（只增不减）。
+pub fn set_stream_watermark(
+    conn: &Connection,
+    stream_id: &str,
+    producer_epoch: u64,
+    event_seq: u64,
+) -> rusqlite::Result<()> {
+    conn.execute(
+        "INSERT INTO stream_watermarks (stream_id, producer_epoch, event_seq) VALUES (?1, ?2, ?3)
+         ON CONFLICT(stream_id) DO UPDATE SET
+            producer_epoch = excluded.producer_epoch,
+            event_seq = excluded.event_seq
+         WHERE excluded.producer_epoch > stream_watermarks.producer_epoch
+            OR (excluded.producer_epoch = stream_watermarks.producer_epoch
+                AND excluded.event_seq > stream_watermarks.event_seq)",
+        params![stream_id, producer_epoch as i64, event_seq as i64],
+    )?;
+    Ok(())
+}
+
+/// 近重复聚类：返回与 `node_id` 的 SimHash 汉明距离 ≤ `max_distance` 的其它节点
+/// （按距离升序、node_id 升序；跳过自身、已抹除节点与无文本指纹节点）。
+pub fn near_duplicates(
+    conn: &Connection,
+    node_id: &str,
+    max_distance: u32,
+) -> rusqlite::Result<Vec<(String, u32)>> {
+    let target: Option<i64> = conn
+        .query_row(
+            "SELECT text_simhash FROM nodes WHERE node_id = ?1",
+            params![node_id],
+            |r| r.get(0),
+        )
+        .optional()?
+        .flatten();
+    let Some(target) = target else {
+        return Ok(Vec::new());
+    };
+    let target = target as u64;
+    let mut stmt = conn.prepare(
+        "SELECT node_id, text_simhash FROM nodes
+         WHERE node_id <> ?1 AND purged = 0 AND text_simhash IS NOT NULL",
+    )?;
+    let rows = stmt.query_map(params![node_id], |r| {
+        Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)? as u64))
+    })?;
+    let mut out: Vec<(String, u32)> = Vec::new();
+    for row in rows {
+        let (id, h) = row?;
+        let d = graph_cas::hamming_distance(target, h);
+        if d <= max_distance {
+            out.push((id, d));
+        }
+    }
+    out.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
+    Ok(out)
+}
+
 pub fn stats(conn: &Connection) -> rusqlite::Result<(i64, i64, i64, i64, i64)> {
     let n: i64 = conn.query_row("SELECT COUNT(*) FROM nodes", [], |r| r.get(0))?;
     let e: i64 = conn.query_row("SELECT COUNT(*) FROM edges", [], |r| r.get(0))?;
@@ -574,6 +666,7 @@ pub fn rebuild(root: &Path) -> Result<(Connection, RebuildReport), Box<dyn Error
                         }
                     };
                     insert_visit(&conn, v, body.as_deref())?;
+                    set_stream_watermark(&conn, &v.stream_id, v.producer_epoch, v.event_seq)?;
                     rep.nodes += 1;
                 },
                 LedgerRecord::Edge(e) => {
@@ -679,6 +772,44 @@ mod tests {
         // 节点元数据与边
         let n = node(&conn, "n1").unwrap().unwrap();
         assert_eq!(n.title, "Servo 渲染管线");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn near_duplicates_clusters_similar_text() {
+        let dir = std::env::temp_dir().join(format!("graph_index_dups_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let conn = open(&dir).unwrap();
+        let v = |id: &str, url: &str, title: &str| VisitRecord {
+            ledger_seq: 1,
+            node_id: id.into(),
+            stream_id: "s".into(),
+            producer_epoch: 1,
+            event_seq: 1,
+            url: url.into(),
+            canonical_url: url.into(),
+            title: title.into(),
+            text_hash: None,
+            semantic_hash: None,
+            actor: "human".into(),
+            lease_epoch: 1,
+            redacted: false,
+        };
+        let body = "Servo 渲染管线与浏览器内核的沙箱隔离说明：OffscreenRenderingContext 在管线中负责渲染。";
+        insert_visit(&conn, &v("a", "https://docs.rs/a", "渲染管线"), Some(body)).unwrap();
+        insert_visit(&conn, &v("b", "https://docs.rs/b", "渲染管线（转载）"), Some(&format!("{body}！"))).unwrap();
+        insert_visit(&conn, &v("c", "https://docs.rs/c", "天气"), Some("完全不同的内容：今天天气不错，适合去公园散步。")).unwrap();
+        insert_visit(&conn, &v("d", "https://docs.rs/d", "空"), None).unwrap();
+
+        let dups = near_duplicates(&conn, "a", 3).unwrap();
+        assert!(dups.iter().any(|(id, _)| id == "b"), "{dups:?}");
+        assert!(!dups.iter().any(|(id, _)| id == "c"), "{dups:?}");
+        assert!(!dups.iter().any(|(id, _)| id == "a"), "{dups:?}");
+        assert!(!dups.iter().any(|(id, _)| id == "d"), "{dups:?}");
+        // 无文本指纹的节点没有近重复
+        assert!(near_duplicates(&conn, "d", 64).unwrap().is_empty());
+        // 不存在的节点
+        assert!(near_duplicates(&conn, "missing", 3).unwrap().is_empty());
         let _ = fs::remove_dir_all(&dir);
     }
 }

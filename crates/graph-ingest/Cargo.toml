@@ -1,0 +1,13 @@
+[package]
+name = "graph-ingest"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+graph-cas = { path = "../graph-cas" }
+graph-dag = { path = "../graph-dag" }
+graph-ledger = { path = "../graph-ledger" }
+graph-index = { path = "../graph-index" }
+rusqlite.workspace = true
+serde_json.workspace = true

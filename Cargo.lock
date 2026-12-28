@@ -72,6 +72,7 @@ dependencies = [
  "graph-cas",
  "graph-dag",
  "graph-index",
+ "graph-ingest",
  "graph-ledger",
  "rusqlite",
  "serde_json",
@@ -90,6 +91,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "43e7eabd7bc4da18c621ff9b7b3c6709f373bc4894616cdc37a72d4cf98b5e88"
 dependencies = [
  "hybrid-array",
+]
+
+[[package]]
+name = "browse-graphd"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "graph-ingest",
 ]
 
 [[package]]
@@ -281,6 +290,18 @@ dependencies = [
  "graph-cas",
  "graph-dag",
  "jieba-rs",
+ "rusqlite",
+ "serde_json",
+]
+
+[[package]]
+name = "graph-ingest"
+version = "0.1.0"
+dependencies = [
+ "graph-cas",
+ "graph-dag",
+ "graph-index",
+ "graph-ledger",
  "rusqlite",
  "serde_json",
 ]
