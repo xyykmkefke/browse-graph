@@ -21,6 +21,7 @@
 | T4 | `GAP_MARKER` 与 `producer_epoch` 回退 | `gap_marker` 事件写入 `gaps` 表（`stream_id, producer_epoch, from_seq, to_seq`）；producer 重启（epoch 递增、seq 归 1）后正常消费；迟到的旧 epoch 事件（order ≤ 当前水位）被幂等跳过，不污染图谱 |
 | T5 | 幂等重放 | 同一 Spool 重复 ingest：`events=0`、`acked_skipped=N`、`ledger.jsonl` 行数与索引统计不变；**ack 文件丢失**时以索引内 `stream_watermarks` 兜底，重放仍幂等并恢复 ack 文件 |
 | T6 | 开放格式导出（总书 2.6） | `bg-cli export --out <dir>` 写出 `nodes/<node_id>.md`（front matter + 正文；redacted/purged 不落正文）、`edges.jsonl`、`gaps.jsonl`、`provenance.jsonl`、`manifest.json`（`format=browse-graph-export-v1` + 计数 + `ledger_seq`） |
+| T7 | 完整性校验（`bg-cli verify`） | 检测缺失 CAS 块、悬空边、redacted/purged 载荷泄漏、`ledger_seq` 与账本最大序号不一致；全部为 0 时输出 `OK` 并退出 0，否则 `FAIL` 并退出非 0 |
 
 ## 2. 结果记录
 
@@ -32,8 +33,9 @@
 | T4 | ☑ **通过** | 2026-12-28 | `cargo test -p graph-ingest --test chaos`（`gap_marker_and_producer_epoch_rollover`） | `gaps=[("wv-2",1,3,5)]`；epoch 2 seq 1 正常消费并推进 ack；迟到 epoch 1 seq 6 被跳过（`visits=0`），节点 `stale` 不存在 |
 | T5 | ☑ **通过** | 2026-12-28 | `cargo test -p graph-ingest --test chaos`（`idempotent_replay_does_not_duplicate_ledger_or_index`、`preexisting_ack_skips_already_consumed_events`） | 重放 `events=0 acked_skipped=3`，账本 4 行不变；删 ack 后重放仍 `acked_skipped=3` 且 ack 文件恢复为 `(1,3)` |
 | T6 | ☑ **通过** | 2026-12-28 | `cargo test -p graph-index`（`export_writes_markdown_and_manifest`）；`bg-cli export` 实跑（§3） | 3 节点（含 1 redacted、1 purged）导出：purged 节点正文不落盘；`edges.jsonl`/`gaps.jsonl`/`provenance.jsonl`/`manifest.json` 齐全 |
+| T7 | ☑ **通过** | 2026-12-28 | `cargo test -p graph-index`（`verify_detects_integrity_problems`）；`bg-cli verify` 实跑（§3） | 注入缺失 CAS / 悬空边 / redacted 泄漏后分别检出 1/1/1 且 `ok=false`；干净图谱 `verify: ... → OK` |
 
-**结论**：☑ **通过**（T1–T6 全过，2026-12-28，`browse-graph` 侧）　☐ 不通过
+**结论**：☑ **通过**（T1–T7 全过，2026-12-28，`browse-graph` 侧）　☐ 不通过
 
 ---
 
@@ -44,11 +46,17 @@
 ```text
 graph-cas    3 passed  (含 simhash_near_duplicates)
 graph-dag    3 passed
-graph-index  5 passed  (含 near_duplicates_clusters_similar_text、export_writes_markdown_and_manifest)
+graph-index  6 passed  (含 near_duplicates_clusters_similar_text、export_writes_markdown_and_manifest、verify_detects_integrity_problems)
 graph-ingest tests/chaos.rs  4 passed
 graph-ledger 1 passed
 graph-mcp    2 passed + tests/gate2.rs 1 passed
-合计 19 passed / 0 failed
+合计 20 passed / 0 failed
+```
+
+**`bg-cli verify` 实跑（`C:/tmp/g0-g3-root`）**
+
+```text
+verify: nodes=3 edges=0 gaps=0 provenance=0 purged=0 missing_cas=0 orphan_edges=0 redacted_leaks=0 purged_leaks=0 ledger_records=3 ledger_seq=3 ledger_seq_mismatch=false → OK
 ```
 
 **`bg-cli export` 实跑（对 `browserd-mcp` 写入的 `C:/tmp/g0-g3-root`）**

@@ -61,6 +61,8 @@ enum Cmd {
         #[arg(long)]
         out: PathBuf,
     },
+    /// 完整性校验：ledger.jsonl / index.sqlite / CAS 三方一致性
+    Verify,
     /// Gate 2 基准：生成 10,000 节点中英/技术混合数据集，测双模检索 p50/p95，
     /// 并做删库后从 ledger.jsonl + cas/ 全量灾备重建演练
     Bench {
@@ -93,6 +95,7 @@ fn run(cli: &Cli) -> Result<(), Box<dyn Error>> {
         Cmd::Tail { n } => cmd_tail(root, *n),
         Cmd::Dups { node_id, max_distance } => cmd_dups(root, node_id, *max_distance),
         Cmd::Export { out } => cmd_export(root, out),
+        Cmd::Verify => cmd_verify(root),
         Cmd::Bench { nodes, queries, seed } => cmd_bench(root, *nodes, *queries, *seed),
     }
 }
@@ -212,6 +215,31 @@ fn cmd_export(root: &Path, out: &Path) -> Result<(), Box<dyn Error>> {
         rep.provenance,
         out.display()
     );
+    Ok(())
+}
+
+fn cmd_verify(root: &Path) -> Result<(), Box<dyn Error>> {
+    let rep = gidx::verify(root)?;
+    println!(
+        "verify: nodes={} edges={} gaps={} provenance={} purged={} missing_cas={} orphan_edges={} \
+         redacted_leaks={} purged_leaks={} ledger_records={} ledger_seq={} ledger_seq_mismatch={} → {}",
+        rep.nodes,
+        rep.edges,
+        rep.gaps,
+        rep.provenance,
+        rep.purged,
+        rep.missing_cas,
+        rep.orphan_edges,
+        rep.redacted_leaks,
+        rep.purged_leaks,
+        rep.ledger_records,
+        rep.ledger_seq,
+        rep.ledger_seq_mismatch,
+        if rep.ok() { "OK" } else { "FAIL" }
+    );
+    if !rep.ok() {
+        return Err("integrity check failed".into());
+    }
     Ok(())
 }
 

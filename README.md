@@ -66,11 +66,11 @@ crates/graph-cas      # simhash64（64 位 SimHash）+ hamming_distance
 crates/graph-index    # nodes.text_simhash（旧库自动 ALTER TABLE 迁移）+ near_duplicates + stream_watermarks
 crates/graph-ingest   # 从 bg-cli 抽出的消费管线：坏行跳过、CRC 失败不越过 ack、水位兜底幂等重放
 bin/browse-graphd     # 守护进程：--root / --spool / --interval-ms / --once / --max-rounds
-bin/bg-cli            # 新增 dups <node_id> --max-distance N、export --out <dir>（开放格式 Markdown/JSONL/manifest）
+bin/bg-cli            # 新增 dups <node_id> --max-distance N、export --out <dir>（开放格式 Markdown/JSONL/manifest）、verify（ledger/index/CAS 完整性校验）
 crates/graph-ingest/tests/chaos.rs  # 4 个混沌回归测试
 ```
 
-实跑：`browse-graphd --once` 消费 13 事件 → `visits=8 redacted=1 edges=7 (rejected 1) gaps=1 purged=1 ledger_seq=19`，第二轮无输出（幂等）；坏 Spool（截断行 + 坏 CRC + 坏事件之后还有正常事件）→ `visits=2 crc_fail=1 bad_lines=1`，ack 停在坏事件之前（seq 2），修复后 `visits=3 skipped_acked=2`，ack 推进到 seq 5；`dups n-wv1-0002 --max-distance 24` 命中 `n-ag1-0001`（d=24）；`bg-cli export --out C:/tmp/g0-g3-export` 导出 3 节点（含 1 redacted）+ `edges/gaps/provenance.jsonl` + `manifest.json`（`format=browse-graph-export-v1`）。
+实跑：`browse-graphd --once` 消费 13 事件 → `visits=8 redacted=1 edges=7 (rejected 1) gaps=1 purged=1 ledger_seq=19`，第二轮无输出（幂等）；坏 Spool（截断行 + 坏 CRC + 坏事件之后还有正常事件）→ `visits=2 crc_fail=1 bad_lines=1`，ack 停在坏事件之前（seq 2），修复后 `visits=3 skipped_acked=2`，ack 推进到 seq 5；`dups n-wv1-0002 --max-distance 24` 命中 `n-ag1-0001`（d=24）；`bg-cli export --out C:/tmp/g0-g3-export` 导出 3 节点（含 1 redacted）+ `edges/gaps/provenance.jsonl` + `manifest.json`（`format=browse-graph-export-v1`）；`bg-cli verify` 输出 `missing_cas=0 orphan_edges=0 redacted_leaks=0 purged_leaks=0 ledger_seq_mismatch=false → OK`。
 
 **还没做的**：`servo-core` 侧 Gate 3 项（`browserd-mcp` 完整适配器、Handoff Dock、Split & Delegate、WPT 回归等）与 `human-shell` 侧项；真实浏览器长跑下 `kill -9` 进程级混沌。
 

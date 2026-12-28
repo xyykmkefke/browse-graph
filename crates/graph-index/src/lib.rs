@@ -694,6 +694,99 @@ pub fn rebuild(root: &Path) -> Result<(Connection, RebuildReport), Box<dyn Error
 }
 
 // ---------------------------------------------------------------------------
+// 完整性校验：ledger.jsonl / index.sqlite / CAS 三方一致性
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Default)]
+pub struct VerifyReport {
+    pub nodes: usize,
+    pub edges: usize,
+    pub gaps: usize,
+    pub provenance: usize,
+    pub purged: usize,
+    pub missing_cas: usize,
+    pub orphan_edges: usize,
+    pub redacted_leaks: usize,
+    pub purged_leaks: usize,
+    pub ledger_records: usize,
+    pub ledger_seq: u64,
+    pub ledger_seq_mismatch: bool,
+}
+
+impl VerifyReport {
+    pub fn ok(&self) -> bool {
+        self.missing_cas == 0
+            && self.orphan_edges == 0
+            && self.redacted_leaks == 0
+            && self.purged_leaks == 0
+            && !self.ledger_seq_mismatch
+    }
+}
+
+/// 校验索引与账本/CAS 的一致性：缺失 CAS 块、悬空边、redacted/purged 载荷泄漏、
+/// `ledger_seq` 与账本最大序号不一致。
+pub fn verify(root: &Path) -> Result<VerifyReport, Box<dyn Error>> {
+    let conn = open(root)?;
+    let cas = Cas::new(root);
+    let mut rep = VerifyReport::default();
+    let (n, e, g, p, x) = stats(&conn)?;
+    rep.nodes = n as usize;
+    rep.edges = e as usize;
+    rep.gaps = g as usize;
+    rep.provenance = p as usize;
+    rep.purged = x as usize;
+
+    let mut stmt = conn.prepare(
+        "SELECT text_hash FROM nodes WHERE redacted = 0 AND purged = 0 AND text_hash IS NOT NULL",
+    )?;
+    let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+    for row in rows {
+        let h = row?;
+        if cas.get_string(&h)?.is_none() {
+            rep.missing_cas += 1;
+        }
+    }
+
+    rep.orphan_edges = conn.query_row(
+        "SELECT COUNT(*) FROM edges e
+         WHERE NOT EXISTS (SELECT 1 FROM nodes n WHERE n.node_id = e.child)
+            OR NOT EXISTS (SELECT 1 FROM nodes n WHERE n.node_id = e.parent)",
+        [],
+        |r| r.get::<_, i64>(0),
+    )? as usize;
+
+    rep.redacted_leaks = conn.query_row(
+        "SELECT COUNT(*) FROM nodes WHERE redacted = 1 AND (url <> '' OR title <> '' OR body_snippet <> '')",
+        [],
+        |r| r.get::<_, i64>(0),
+    )? as usize;
+
+    rep.purged_leaks = conn.query_row(
+        "SELECT COUNT(*) FROM nodes WHERE purged = 1 AND body_snippet <> ''",
+        [],
+        |r| r.get::<_, i64>(0),
+    )? as usize;
+
+    let ledger_path = root.join(LEDGER_FILE);
+    let mut max_seq = 0u64;
+    if ledger_path.is_file() {
+        let text = fs::read_to_string(&ledger_path)?;
+        for line in text.lines() {
+            let line = line.trim();
+            if line.is_empty() {
+                continue;
+            }
+            rep.ledger_records += 1;
+            let rec: LedgerRecord = serde_json::from_str(line)?;
+            max_seq = max_seq.max(rec.ledger_seq());
+        }
+    }
+    rep.ledger_seq = ledger_seq(&conn)?;
+    rep.ledger_seq_mismatch = rep.ledger_seq != max_seq;
+    Ok(rep)
+}
+
+// ---------------------------------------------------------------------------
 // 开放格式导出：每节点 Markdown + edges/gaps/provenance JSONL + manifest.json
 // ---------------------------------------------------------------------------
 
@@ -1042,6 +1135,55 @@ mod tests {
         assert_eq!(manifest["format"], "browse-graph-export-v1");
         assert_eq!(manifest["nodes"], 3);
         assert_eq!(manifest["edges"], 1);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn verify_detects_integrity_problems() {
+        let dir = std::env::temp_dir().join(format!("graph_index_verify_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let conn = open(&dir).unwrap();
+        let cas = Cas::new(&dir);
+        let v = |id: &str, url: &str, title: &str, redacted: bool| VisitRecord {
+            ledger_seq: 1,
+            node_id: id.into(),
+            stream_id: "s".into(),
+            producer_epoch: 1,
+            event_seq: 1,
+            url: url.into(),
+            canonical_url: url.into(),
+            title: title.into(),
+            text_hash: None,
+            semantic_hash: None,
+            actor: "human".into(),
+            lease_epoch: 1,
+            redacted,
+        };
+        // 正常节点 + 正常边 → 校验通过
+        let hash = cas.put("正常正文".as_bytes()).unwrap();
+        let mut n1 = v("n1", "https://docs.rs/a", "A", false);
+        n1.text_hash = Some(hash);
+        insert_visit(&conn, &n1, Some("正常正文")).unwrap();
+        insert_visit(&conn, &v("n2", "https://docs.rs/b", "B", false), Some("正文 B")).unwrap();
+        insert_edge(&conn, &EdgeRecord { ledger_seq: 2, from: "n1".into(), to: "n2".into(), edge_type: "LINK_CLICK".into() }).unwrap();
+        drop(conn);
+        let rep = verify(&dir).unwrap();
+        assert!(rep.ok(), "{rep:?}");
+        assert_eq!((rep.nodes, rep.edges, rep.missing_cas, rep.orphan_edges), (2, 1, 0, 0));
+
+        // 注入问题：缺失 CAS 块、悬空边、redacted 泄漏
+        let conn = open(&dir).unwrap();
+        let mut n3 = v("n3", "https://docs.rs/c", "C", false);
+        n3.text_hash = Some("0".repeat(64));
+        insert_visit(&conn, &n3, Some("正文 C")).unwrap();
+        insert_edge(&conn, &EdgeRecord { ledger_seq: 3, from: "n3".into(), to: "missing-parent".into(), edge_type: "LINK_CLICK".into() }).unwrap();
+        insert_visit(&conn, &v("n4", "https://leak.example/", "泄漏", true), None).unwrap();
+        drop(conn);
+        let rep = verify(&dir).unwrap();
+        assert!(!rep.ok());
+        assert_eq!(rep.missing_cas, 1);
+        assert_eq!(rep.orphan_edges, 1);
+        assert_eq!(rep.redacted_leaks, 1);
         let _ = fs::remove_dir_all(&dir);
     }
 }
