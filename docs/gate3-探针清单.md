@@ -55,6 +55,8 @@ graph-mcp    2 passed + tests/gate2.rs 1 passed（含 5 个只读工具：search
 合计 20 passed / 0 failed
 ```
 
+**Linux 跨平台复测（WSL2 Ubuntu 24.04，2026-12-28）**：`cargo test --workspace` → 20 passed / 0 failed（与 Windows 一致）。
+
 **`bg-cli verify` 实跑（`C:/tmp/g0-g3-root`）**
 
 ```text
