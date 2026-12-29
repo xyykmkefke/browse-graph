@@ -57,6 +57,16 @@ bench: queries=260 hits=260 cte_rows=28165 p50=9.184 ms p95=10.549 ms max=35.117
 bench: rebuild records=19999 nodes=10000 edges=9999 gaps=0 provenance=0 purged=0 missing_cas=0 in 97180.4 ms; post-rebuild queries hit 3/3
 ```
 
+**WSL2 复跑（`bg-cli --root /tmp/bg-bench bench`，Linux ext4，2026-12-29）**
+
+```text
+bench: dataset nodes=10000 edges=9999 ledger_seq=19999 generated in 4302.9 ms
+bench: queries=260 hits=260 cte_rows=28165 p50=10.813 ms p95=13.281 ms max=46.975 ms mean=11.336 ms → PASS (target p50<15ms p95<30ms)
+bench: rebuild records=19999 nodes=10000 edges=9999 gaps=0 provenance=0 purged=0 missing_cas=0 in 2722.0 ms; post-rebuild queries hit 3/3
+```
+
+> 跨平台一致：Windows 与 WSL2 均 `PASS`（p50 9.18ms / 10.81ms，p95 10.55ms / 13.28ms）；WSL2 ext4 上删库全量重建 2.7s（Windows NTFS 97.2s，均为 debug 构建）。日志：`/root/g3/bg-bench.log`。
+
 **只读 MCP stdio 实跑（`browse-graph-mcp.exe --root C:/tmp/bg-gate2-bench --tokens ... --token tok-docs`）**
 
 ```text
