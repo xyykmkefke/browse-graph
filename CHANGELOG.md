@@ -1,0 +1,17 @@
+# Changelog
+
+browse-graph · 本地优先因果浏览图谱与开放格式记忆引擎（项目三）
+
+## v1.0.0 — 2026-12-29
+
+### Highlights
+
+- **Gate 1 第 2 项（最小端到端）**：Spool 消费者（Envelope + CRC32 + 原子 Ack + `ledger.jsonl`）→ 双哈希 CAS（`cas/sha256/<前2>/<hash>`）→ 偏序无环建图（VisitNode / RedactedNode / EdgeType / ProvenanceLog）→ SQLite FTS5 索引 → `bg-cli ingest/search/branch/gaps/stats/rebuild/tail`；`PURGE_TOMBSTONE` 后同词不再命中；重复 ingest 幂等；删库 `rebuild` 后 `missing_cas=0`。
+- **Gate 2 第 2 项（检索与 MCP）**：`jieba-rs` 双模分词（中文 jieba + 代码驼峰/符号拆分并保留原词）+ FTS5 `unicode61`/trigram/LIKE 三级检索；10,000 节点混合数据集 `p50=9.184ms` / `p95=10.549ms`（目标 `p50<15ms` / `p95<30ms`）；只读 MCP `browse-graph-mcp`（令牌认证 + 域级 ACL + 审计 + 防注入定界/截断）；删库全量灾备重建 `missing_cas=0`。
+- **Gate 3（browse-graph 侧 T1–T8）**：`text_simhash`（64 位 SimHash）+ `hamming_distance` 近重复聚类；`browse-graphd` 守护进程（`--root`/`--spool`/`--interval-ms`/`--once`/`--max-rounds`）；Spool 混沌回归（截断行/坏 CRC/坏事件不越过 ack、`GAP_MARKER`、`producer_epoch` 回退、幂等重放）；开放格式导出 `bg-cli export --out <dir>`（Markdown/JSONL/`manifest.json`，`format=browse-graph-export-v1`）；`bg-cli verify` 完整性校验（`missing_cas=0 orphan_edges=0 redacted_leaks=0 purged_leaks=0 ledger_seq_mismatch=false → OK`）；MCP 只读聚合工具 `list_gaps` / `graph_stats`（共 5 个只读工具）。
+- **测试与 CI**：`cargo test --workspace` 21 passed；`linux-tests.yml` 与 `macos-tests.yml` 均通过；`bg-cli bench` WSL2 复跑 `p50 10.813ms / p95 13.281ms` PASS。
+
+### Tests
+
+- graph-cas 3、graph-dag 3、graph-index 6、graph-ingest chaos 5（含 `redacted_disposition_and_search_acl`）、graph-ledger 1、graph-mcp 2 + gate2 1 = 21 passed（Windows 与 WSL2 Linux 一致）。
+- 实跑：`docs/e2e-run.txt`（Gate 1 端到端）、`docs/gate2-run.txt`（基准 + MCP stdio）、`docs/gate3-探针清单.md`（T1–T8）。
