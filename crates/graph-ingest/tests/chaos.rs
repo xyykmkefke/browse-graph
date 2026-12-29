@@ -257,3 +257,43 @@ fn preexisting_ack_skips_already_consumed_events() {
 
     let _ = fs::remove_dir_all(&base);
 }
+
+#[test]
+fn redacted_disposition_and_search_acl() {
+    let base = tmp("redacted_acl");
+    let root = base.join("root");
+    let spool = base.join("spool");
+    fs::create_dir_all(&root).unwrap();
+
+    write_segment(
+        &spool,
+        "wv-5",
+        1,
+        &[
+            env_line("wv-5", 1, 1, "visit", visit_body("a", "https://docs.rs/a", "公开页", "浏览器渲染管线说明")),
+            env_line("wv-5", 1, 2, "redacted", json!({"node_id": "r1", "parent": "a", "edge_type": "LINK_CLICK"})),
+        ],
+    );
+    let st = graph_ingest::ingest(&root, &spool).unwrap();
+    assert_eq!(st.visits, 1, "{st}");
+    assert_eq!(st.redacted, 1, "{st}");
+    assert_eq!(st.edges, 1, "{st}");
+
+    let conn = gidx::open(&root).unwrap();
+    let red = gidx::node(&conn, "r1").unwrap().expect("redacted node exists");
+    assert!(red.redacted, "redacted flag set");
+    assert!(red.url.is_empty() && red.title.is_empty(), "no payload stored");
+    let hits = gidx::search(&conn, "浏览器渲染管线", 10).unwrap();
+    assert!(hits.iter().any(|h| h.node_id == "a"), "search finds public node");
+    assert!(!hits.iter().any(|h| h.node_id == "r1"), "redacted node not searchable");
+
+    let allowed: std::collections::HashSet<String> = ["docs.rs".to_string()].into_iter().collect();
+    let acl_hits = gidx::search_with_acl(&conn, "浏览器渲染管线", 10, Some(&allowed)).unwrap();
+    assert!(acl_hits.iter().any(|h| h.node_id == "a"), "allowed domain visible");
+    let denied: std::collections::HashSet<String> = ["other.example".to_string()].into_iter().collect();
+    let denied_hits = gidx::search_with_acl(&conn, "浏览器渲染管线", 10, Some(&denied)).unwrap();
+    assert!(denied_hits.is_empty(), "non-allowed domain filtered out");
+    drop(conn);
+
+    let _ = fs::remove_dir_all(&base);
+}
