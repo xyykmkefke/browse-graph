@@ -49,13 +49,15 @@
 graph-cas    3 passed  (含 simhash_near_duplicates)
 graph-dag    3 passed
 graph-index  6 passed  (含 near_duplicates_clusters_similar_text、export_writes_markdown_and_manifest、verify_detects_integrity_problems)
-graph-ingest tests/chaos.rs  4 passed
+graph-ingest tests/chaos.rs  5 passed（含 redacted_disposition_and_search_acl：脱敏处置 + 搜索域 ACL）
 graph-ledger 1 passed
 graph-mcp    2 passed + tests/gate2.rs 1 passed（含 5 个只读工具：search_graph / get_causal_branch / read_snapshot / list_gaps / graph_stats）
-合计 20 passed / 0 failed
+合计 21 passed / 0 failed
 ```
 
-**Linux 跨平台复测（WSL2 Ubuntu 24.04，2026-12-28）**：`cargo test --workspace` → 20 passed / 0 failed（与 Windows 一致）。
+**Linux 跨平台复测（WSL2 Ubuntu 24.04，2026-12-28）**：`cargo test --workspace` → 21 passed / 0 failed（与 Windows 一致）；Linux CI `linux-tests`（run 52444461952）success。
+
+**macOS CI（`macos-tests`，run 52452762282，`macos-latest`，2026-12-29）**：`cargo test --workspace --locked` → **success**（32s）。
 
 **`bg-cli verify` 实跑（`C:/tmp/g0-g3-root`）**
 
