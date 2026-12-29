@@ -113,12 +113,12 @@ fn simhash_features(text: &str) -> Vec<String> {
     let mut feats: Vec<String> = Vec::new();
     let mut word = String::new();
     let mut cjk: Vec<char> = Vec::new();
-    let mut flush_word = |word: &mut String, feats: &mut Vec<String>| {
+    let flush_word = |word: &mut String, feats: &mut Vec<String>| {
         if !word.is_empty() {
             feats.push(std::mem::take(word));
         }
     };
-    let mut flush_cjk = |cjk: &mut Vec<char>, feats: &mut Vec<String>| {
+    let flush_cjk = |cjk: &mut Vec<char>, feats: &mut Vec<String>| {
         if cjk.len() == 1 {
             feats.push(cjk[0].to_string());
         } else {
