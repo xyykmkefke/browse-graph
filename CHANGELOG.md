@@ -2,6 +2,17 @@
 
 browse-graph · 本地优先因果浏览图谱与开放格式记忆引擎（项目三）
 
+## Unreleased
+
+### Changed
+
+- `graph-index::rebuild()`：逐条 `set_ledger_seq` / `set_stream_watermark` 改为内存归并后循环外各写一次，10,000 节点全量灾备重建 2960.5ms → 2399.7ms（同负载，约 -19%），空闲复测 1921.1ms。
+- `bg-cli bench` 新增 `near_duplicates` 计时行：10k 节点 `max_distance=24` 9.4ms（命中 3359）；全表扫描已满足需求，暂不做分桶。
+
+### Benchmarks
+
+- 空闲复测 `bg-cli bench`：查询 `p50=8.908ms / p95=10.317ms` PASS；重建 1921.1ms；近重复 9.4ms。
+
 ## v1.0.0 — 2026-12-29
 
 ### Highlights

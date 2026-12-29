@@ -541,6 +541,14 @@ fn cmd_bench(root: &Path, nodes: usize, queries: usize, seed: u64) -> Result<(),
         "bench: rebuild records={} nodes={} edges={} gaps={} provenance={} purged={} missing_cas={} in {:.1} ms; post-rebuild queries hit {}/3",
         rep.records, rep.nodes, rep.edges, rep.gaps, rep.provenance, rep.purged, rep.missing_cas, rebuild_ms, rebuilt_hits
     );
+    let t = Instant::now();
+    let dups = gidx::near_duplicates(&conn2, "n-bench-000001", 24)?;
+    let dups_ms = t.elapsed().as_secs_f64() * 1000.0;
+    println!(
+        "bench: near_duplicates target=n-bench-000001 max_distance=24 matches={} in {:.1} ms",
+        dups.len(),
+        dups_ms
+    );
     if !pass {
         return Err("bench latency target not met (p50<15ms, p95<30ms)".into());
     }

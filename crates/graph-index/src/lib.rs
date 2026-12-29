@@ -648,8 +648,12 @@ pub fn rebuild(root: &Path) -> Result<(Connection, RebuildReport), Box<dyn Error
             })
             .collect();
 
-        // 全量重建在一个事务里完成（否则 10k 节点逐条 autocommit 会非常慢）
+        // 全量重建在一个事务里完成（否则 10k 节点逐条 autocommit 会非常慢）；
+        // ledger_seq 与 stream watermark 在内存里归并，循环结束后各写一次。
         conn.execute_batch("BEGIN")?;
+        let mut max_ledger_seq = 0u64;
+        let mut watermarks: std::collections::BTreeMap<String, (u64, u64)> =
+            std::collections::BTreeMap::new();
         for rec in &recs {
             rep.records += 1;
             match rec {
@@ -669,7 +673,10 @@ pub fn rebuild(root: &Path) -> Result<(Connection, RebuildReport), Box<dyn Error
                         }
                     };
                     insert_visit(&conn, v, body.as_deref())?;
-                    set_stream_watermark(&conn, &v.stream_id, v.producer_epoch, v.event_seq)?;
+                    let wm = watermarks.entry(v.stream_id.clone()).or_insert((0, 0));
+                    if v.producer_epoch > wm.0 || (v.producer_epoch == wm.0 && v.event_seq > wm.1) {
+                        *wm = (v.producer_epoch, v.event_seq);
+                    }
                     rep.nodes += 1;
                 }
                 LedgerRecord::Edge(e) => {
@@ -689,7 +696,13 @@ pub fn rebuild(root: &Path) -> Result<(Connection, RebuildReport), Box<dyn Error
                     rep.purged += 1;
                 }
             }
-            set_ledger_seq(&conn, rec.ledger_seq())?;
+            max_ledger_seq = max_ledger_seq.max(rec.ledger_seq());
+        }
+        for (stream_id, (epoch, seq)) in &watermarks {
+            set_stream_watermark(&conn, stream_id, *epoch, *seq)?;
+        }
+        if max_ledger_seq > 0 {
+            set_ledger_seq(&conn, max_ledger_seq)?;
         }
         conn.execute_batch("COMMIT")?;
     }
