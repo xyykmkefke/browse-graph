@@ -125,7 +125,11 @@ fn handle_visit(
         .and_then(|v| v.as_str())
         .map(|s| s.to_string())
         .unwrap_or_else(|| format!("n-{:04}-{:06}", e.producer_epoch, e.event_seq));
-    let url = b.get("url").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let url = b
+        .get("url")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
     let canonical_url = canonicalize_url(&url);
     let title = b
         .get("title")
@@ -142,10 +146,7 @@ fn handle_visit(
         .get("semantic_hash")
         .and_then(|v| v.as_str())
         .map(|s| s.to_string());
-    let text = b
-        .get("text")
-        .and_then(|v| v.as_str())
-        .map(normalize_text);
+    let text = b.get("text").and_then(|v| v.as_str()).map(normalize_text);
     let text_hash = match &text {
         Some(t) if !t.is_empty() => Some(cas.put(t.as_bytes())?),
         _ => None,
@@ -247,7 +248,7 @@ fn dispatch(
                 .unwrap_or("LINK_CLICK");
             add_edge(conn, ledger_path, seq, from, to, et, st)?;
             Ok(())
-        },
+        }
         "provenance" => {
             let b = &e.body;
             *seq += 1;
@@ -274,7 +275,7 @@ fn dispatch(
             gidx::insert_provenance(conn, &rec)?;
             st.provenance += 1;
             Ok(())
-        },
+        }
         "gap_marker" => {
             let b = &e.body;
             *seq += 1;
@@ -289,7 +290,7 @@ fn dispatch(
             gidx::insert_gap(conn, &rec)?;
             st.gaps += 1;
             Ok(())
-        },
+        }
         "purge_tombstone" => {
             let b = &e.body;
             let node_id = b
@@ -327,11 +328,11 @@ fn dispatch(
             }
             st.purged += 1;
             Ok(())
-        },
+        }
         _ => {
             st.unknown_kind += 1;
             Ok(())
-        },
+        }
     }
 }
 
@@ -350,7 +351,8 @@ pub fn ingest(root: &Path, spool: &Path) -> Result<IngestStats, Box<dyn Error>> 
         let ack0 = read_ack(spool, &stream);
         // ack 文件可能丢失/落后：以索引里的 stream 水位兜底，保证重放幂等
         let watermark = gidx::stream_watermark(&conn, &stream)?;
-        let mut ack_order: Option<(u64, u64)> = match (ack0.as_ref().map(|a| a.order()), watermark) {
+        let mut ack_order: Option<(u64, u64)> = match (ack0.as_ref().map(|a| a.order()), watermark)
+        {
             (Some(a), Some(w)) => Some(a.max(w)),
             (Some(a), None) => Some(a),
             (None, Some(w)) => Some(w),

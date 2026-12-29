@@ -38,13 +38,13 @@ fn main() {
                 if st.events > 0 || st.bad_lines > 0 || st.crc_failures > 0 {
                     println!("browse-graphd: round {rounds} ingest: {st}");
                 }
-            },
+            }
             Err(e) => {
                 eprintln!("browse-graphd: round {rounds} ingest error: {e}");
                 if cli.once {
                     std::process::exit(1);
                 }
-            },
+            }
         }
         if cli.once || (cli.max_rounds > 0 && rounds >= cli.max_rounds) {
             break;

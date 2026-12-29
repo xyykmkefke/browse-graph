@@ -20,16 +20,7 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
 
 /// 已知跟踪 / 噪声 query 参数（小写匹配；`utm_*` 前缀另行处理）。
 const TRACKING_PARAMS: &[&str] = &[
-    "gclid",
-    "fbclid",
-    "msclkid",
-    "mc_cid",
-    "mc_eid",
-    "spm",
-    "yclid",
-    "igshid",
-    "ref",
-    "ref_src",
+    "gclid", "fbclid", "msclkid", "mc_cid", "mc_eid", "spm", "yclid", "igshid", "ref", "ref_src",
 ];
 
 /// URL 白名单式规范化（确定性）：
@@ -231,7 +222,9 @@ impl Cas {
     }
 
     pub fn get_string(&self, hash: &str) -> io::Result<Option<String>> {
-        Ok(self.get(hash)?.map(|b| String::from_utf8_lossy(&b).into_owned()))
+        Ok(self
+            .get(hash)?
+            .map(|b| String::from_utf8_lossy(&b).into_owned()))
     }
 
     /// 删除一个块（PURGE_TOMBSTONE 用）。返回是否真的删了。
@@ -276,9 +269,17 @@ mod tests {
         let hc = simhash64(c);
         assert_eq!(ha, simhash64(a));
         // 几乎相同的文本 → 汉明距离很小
-        assert!(hamming_distance(ha, hb) <= 3, "near-dup distance = {}", hamming_distance(ha, hb));
+        assert!(
+            hamming_distance(ha, hb) <= 3,
+            "near-dup distance = {}",
+            hamming_distance(ha, hb)
+        );
         // 无关文本 → 汉明距离明显更大
-        assert!(hamming_distance(ha, hc) > 10, "unrelated distance = {}", hamming_distance(ha, hc));
+        assert!(
+            hamming_distance(ha, hc) > 10,
+            "unrelated distance = {}",
+            hamming_distance(ha, hc)
+        );
         assert_eq!(hamming_distance(ha, ha), 0);
         assert_eq!(simhash64(""), 0);
     }

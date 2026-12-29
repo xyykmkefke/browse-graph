@@ -9,7 +9,8 @@ use graph_ledger::{read_ack, write_ack_atomic, Ack};
 use serde_json::{json, Value};
 
 fn tmp(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("graph_ingest_chaos_{name}_{}", std::process::id()));
+    let dir =
+        std::env::temp_dir().join(format!("graph_ingest_chaos_{name}_{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
     dir
@@ -65,7 +66,13 @@ fn interrupted_spool_truncated_line_and_crc_failure_stop_ack() {
         env_line("wv-1", 1, 2, "visit", visit_body("n2", "https://docs.rs/2", "二", "沙箱隔离说明")),
         r#"{"stream_id":"wv-1","producer_epoch":1,"event_seq":3,"kind":"visit","crc32":"deadbeef","body":{"node_id":"n3""#.to_string(),
     ];
-    let mut bad = env_line("wv-1", 1, 4, "visit", visit_body("n4", "https://docs.rs/4", "四", "被篡改的事件"));
+    let mut bad = env_line(
+        "wv-1",
+        1,
+        4,
+        "visit",
+        visit_body("n4", "https://docs.rs/4", "四", "被篡改的事件"),
+    );
     bad = bad.replace("被篡改的事件", "被篡改的事件X");
     lines.push(bad);
     write_segment(&spool, "wv-1", 1, &lines);
@@ -86,8 +93,20 @@ fn interrupted_spool_truncated_line_and_crc_failure_stop_ack() {
 
     // 修复段：去掉坏行，补上 seq 3、4 → 再次 ingest 从 ack 之后继续
     let fixed = vec![
-        env_line("wv-1", 1, 3, "visit", visit_body("n3", "https://docs.rs/3", "三", "修复后的第三条")),
-        env_line("wv-1", 1, 4, "visit", visit_body("n4", "https://docs.rs/4", "四", "修复后的第四条")),
+        env_line(
+            "wv-1",
+            1,
+            3,
+            "visit",
+            visit_body("n3", "https://docs.rs/3", "三", "修复后的第三条"),
+        ),
+        env_line(
+            "wv-1",
+            1,
+            4,
+            "visit",
+            visit_body("n4", "https://docs.rs/4", "四", "修复后的第四条"),
+        ),
     ];
     write_segment(&spool, "wv-1", 3, &fixed);
     // 把原段里的坏行清掉，只保留 seq 1、2
@@ -96,8 +115,20 @@ fn interrupted_spool_truncated_line_and_crc_failure_stop_ack() {
         "wv-1",
         1,
         &[
-            env_line("wv-1", 1, 1, "visit", visit_body("n1", "https://docs.rs/1", "一", "浏览器渲染管线")),
-            env_line("wv-1", 1, 2, "visit", visit_body("n2", "https://docs.rs/2", "二", "沙箱隔离说明")),
+            env_line(
+                "wv-1",
+                1,
+                1,
+                "visit",
+                visit_body("n1", "https://docs.rs/1", "一", "浏览器渲染管线"),
+            ),
+            env_line(
+                "wv-1",
+                1,
+                2,
+                "visit",
+                visit_body("n2", "https://docs.rs/2", "二", "沙箱隔离说明"),
+            ),
         ],
     );
     let st = graph_ingest::ingest(&root, &spool).unwrap();
@@ -127,8 +158,20 @@ fn gap_marker_and_producer_epoch_rollover() {
         "wv-2",
         1,
         &[
-            env_line("wv-2", 1, 1, "visit", visit_body("e1-1", "https://docs.rs/e1", "旧纪元", "旧纪元的事件")),
-            env_line("wv-2", 1, 2, "gap_marker", json!({"from_seq": 3, "to_seq": 5})),
+            env_line(
+                "wv-2",
+                1,
+                1,
+                "visit",
+                visit_body("e1-1", "https://docs.rs/e1", "旧纪元", "旧纪元的事件"),
+            ),
+            env_line(
+                "wv-2",
+                1,
+                2,
+                "gap_marker",
+                json!({"from_seq": 3, "to_seq": 5}),
+            ),
         ],
     );
     let st = graph_ingest::ingest(&root, &spool).unwrap();
@@ -144,7 +187,13 @@ fn gap_marker_and_producer_epoch_rollover() {
         &spool,
         "wv-2",
         1,
-        &[env_line("wv-2", 2, 1, "visit", visit_body("e2-1", "https://docs.rs/e2", "新纪元", "新纪元的事件"))],
+        &[env_line(
+            "wv-2",
+            2,
+            1,
+            "visit",
+            visit_body("e2-1", "https://docs.rs/e2", "新纪元", "新纪元的事件"),
+        )],
     );
     let st = graph_ingest::ingest(&root, &spool).unwrap();
     assert_eq!(st.visits, 1, "{st}");
@@ -156,7 +205,13 @@ fn gap_marker_and_producer_epoch_rollover() {
         &spool,
         "wv-2",
         6,
-        &[env_line("wv-2", 1, 6, "visit", visit_body("stale", "https://docs.rs/stale", "迟到", "旧纪元迟到事件"))],
+        &[env_line(
+            "wv-2",
+            1,
+            6,
+            "visit",
+            visit_body("stale", "https://docs.rs/stale", "迟到", "旧纪元迟到事件"),
+        )],
     );
     let st = graph_ingest::ingest(&root, &spool).unwrap();
     assert_eq!(st.visits, 0, "{st}");
@@ -185,14 +240,32 @@ fn idempotent_replay_does_not_duplicate_ledger_or_index() {
         "wv-3",
         1,
         &[
-            env_line("wv-3", 1, 1, "visit", visit_body("a", "https://docs.rs/a", "A", "第一条正文")),
-            env_line("wv-3", 1, 2, "visit", json!({
-                "node_id": "b", "url": "https://docs.rs/b", "title": "B", "text": "第二条正文",
-                "actor": "human", "lease_epoch": 1, "parent": "a", "edge_type": "LINK_CLICK"
-            })),
-            env_line("wv-3", 1, 3, "provenance", json!({
-                "node_id": "b", "actor": "human", "action": "click", "lease_epoch": 1
-            })),
+            env_line(
+                "wv-3",
+                1,
+                1,
+                "visit",
+                visit_body("a", "https://docs.rs/a", "A", "第一条正文"),
+            ),
+            env_line(
+                "wv-3",
+                1,
+                2,
+                "visit",
+                json!({
+                    "node_id": "b", "url": "https://docs.rs/b", "title": "B", "text": "第二条正文",
+                    "actor": "human", "lease_epoch": 1, "parent": "a", "edge_type": "LINK_CLICK"
+                }),
+            ),
+            env_line(
+                "wv-3",
+                1,
+                3,
+                "provenance",
+                json!({
+                    "node_id": "b", "actor": "human", "action": "click", "lease_epoch": 1
+                }),
+            ),
         ],
     );
     let st1 = graph_ingest::ingest(&root, &spool).unwrap();
@@ -242,11 +315,31 @@ fn preexisting_ack_skips_already_consumed_events() {
         "wv-4",
         1,
         &[
-            env_line("wv-4", 1, 1, "visit", visit_body("x1", "https://docs.rs/x1", "X1", "已消费")),
-            env_line("wv-4", 1, 2, "visit", visit_body("x2", "https://docs.rs/x2", "X2", "未消费")),
+            env_line(
+                "wv-4",
+                1,
+                1,
+                "visit",
+                visit_body("x1", "https://docs.rs/x1", "X1", "已消费"),
+            ),
+            env_line(
+                "wv-4",
+                1,
+                2,
+                "visit",
+                visit_body("x2", "https://docs.rs/x2", "X2", "未消费"),
+            ),
         ],
     );
-    write_ack_atomic(&spool, &Ack { stream_id: "wv-4".into(), producer_epoch: 1, event_seq: 1 }).unwrap();
+    write_ack_atomic(
+        &spool,
+        &Ack {
+            stream_id: "wv-4".into(),
+            producer_epoch: 1,
+            event_seq: 1,
+        },
+    )
+    .unwrap();
     let st = graph_ingest::ingest(&root, &spool).unwrap();
     assert_eq!(st.visits, 1, "{st}");
     assert_eq!(st.acked_skipped, 1, "{st}");
@@ -270,8 +363,20 @@ fn redacted_disposition_and_search_acl() {
         "wv-5",
         1,
         &[
-            env_line("wv-5", 1, 1, "visit", visit_body("a", "https://docs.rs/a", "公开页", "浏览器渲染管线说明")),
-            env_line("wv-5", 1, 2, "redacted", json!({"node_id": "r1", "parent": "a", "edge_type": "LINK_CLICK"})),
+            env_line(
+                "wv-5",
+                1,
+                1,
+                "visit",
+                visit_body("a", "https://docs.rs/a", "公开页", "浏览器渲染管线说明"),
+            ),
+            env_line(
+                "wv-5",
+                1,
+                2,
+                "redacted",
+                json!({"node_id": "r1", "parent": "a", "edge_type": "LINK_CLICK"}),
+            ),
         ],
     );
     let st = graph_ingest::ingest(&root, &spool).unwrap();
@@ -280,17 +385,32 @@ fn redacted_disposition_and_search_acl() {
     assert_eq!(st.edges, 1, "{st}");
 
     let conn = gidx::open(&root).unwrap();
-    let red = gidx::node(&conn, "r1").unwrap().expect("redacted node exists");
+    let red = gidx::node(&conn, "r1")
+        .unwrap()
+        .expect("redacted node exists");
     assert!(red.redacted, "redacted flag set");
-    assert!(red.url.is_empty() && red.title.is_empty(), "no payload stored");
+    assert!(
+        red.url.is_empty() && red.title.is_empty(),
+        "no payload stored"
+    );
     let hits = gidx::search(&conn, "浏览器渲染管线", 10).unwrap();
-    assert!(hits.iter().any(|h| h.node_id == "a"), "search finds public node");
-    assert!(!hits.iter().any(|h| h.node_id == "r1"), "redacted node not searchable");
+    assert!(
+        hits.iter().any(|h| h.node_id == "a"),
+        "search finds public node"
+    );
+    assert!(
+        !hits.iter().any(|h| h.node_id == "r1"),
+        "redacted node not searchable"
+    );
 
     let allowed: std::collections::HashSet<String> = ["docs.rs".to_string()].into_iter().collect();
     let acl_hits = gidx::search_with_acl(&conn, "浏览器渲染管线", 10, Some(&allowed)).unwrap();
-    assert!(acl_hits.iter().any(|h| h.node_id == "a"), "allowed domain visible");
-    let denied: std::collections::HashSet<String> = ["other.example".to_string()].into_iter().collect();
+    assert!(
+        acl_hits.iter().any(|h| h.node_id == "a"),
+        "allowed domain visible"
+    );
+    let denied: std::collections::HashSet<String> =
+        ["other.example".to_string()].into_iter().collect();
     let denied_hits = gidx::search_with_acl(&conn, "浏览器渲染管线", 10, Some(&denied)).unwrap();
     assert!(denied_hits.is_empty(), "non-allowed domain filtered out");
     drop(conn);

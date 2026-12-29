@@ -178,7 +178,8 @@ mod tests {
         let crc = crc32_hex(&body);
         assert_eq!(crc.len(), 8);
         // 字段顺序不同的同一对象（Value 的 BTreeMap 会排序）→ 同一个 CRC
-        let body2: Value = serde_json::from_str(r#"{"x":1,"title":"a b","node_id":"n-1"}"#).unwrap();
+        let body2: Value =
+            serde_json::from_str(r#"{"x":1,"title":"a b","node_id":"n-1"}"#).unwrap();
         assert_eq!(crc32_hex(&body2), crc);
         let env = Envelope {
             stream_id: "s".into(),

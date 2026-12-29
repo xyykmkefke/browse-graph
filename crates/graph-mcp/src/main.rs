@@ -5,7 +5,7 @@ use std::io::{self, BufRead, Write};
 use std::path::PathBuf;
 
 use clap::Parser;
-use graph_mcp::{DEFAULT_MAX_LEN, McpServer, TokenRegistry};
+use graph_mcp::{McpServer, TokenRegistry, DEFAULT_MAX_LEN};
 
 #[derive(Parser, Debug)]
 #[command(
@@ -68,7 +68,7 @@ fn run(cli: &Cli) -> Result<(), Box<dyn Error>> {
                 writeln!(stdout, "{resp}")?;
                 stdout.flush()?;
                 continue;
-            },
+            }
         };
         if let Some(resp) = server.handle(&req) {
             writeln!(stdout, "{resp}")?;

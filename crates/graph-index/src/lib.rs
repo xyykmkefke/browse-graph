@@ -12,9 +12,7 @@ use std::path::Path;
 use std::sync::LazyLock;
 
 use graph_cas::Cas;
-use graph_dag::{
-    EdgeRecord, GapMarkerRecord, LedgerRecord, ProvenanceRecord, VisitRecord,
-};
+use graph_dag::{EdgeRecord, GapMarkerRecord, LedgerRecord, ProvenanceRecord, VisitRecord};
 use jieba_rs::Jieba;
 use rusqlite::{params, Connection, OptionalExtension};
 
@@ -109,7 +107,9 @@ pub fn ensure_schema(conn: &Connection) -> rusqlite::Result<()> {
 
 pub fn ledger_seq(conn: &Connection) -> rusqlite::Result<u64> {
     let v: Option<String> = conn
-        .query_row("SELECT value FROM meta WHERE key='ledger_seq'", [], |r| r.get(0))
+        .query_row("SELECT value FROM meta WHERE key='ledger_seq'", [], |r| {
+            r.get(0)
+        })
         .optional()?;
     Ok(v.and_then(|s| s.parse().ok()).unwrap_or(0))
 }
@@ -279,12 +279,7 @@ pub fn insert_visit(
     )?;
     conn.execute(
         "INSERT INTO fts_tri(node_id, url, title, body) VALUES (?1, ?2, ?3, ?4)",
-        params![
-            v.node_id,
-            v.canonical_url,
-            v.title,
-            body_text.unwrap_or(""),
-        ],
+        params![v.node_id, v.canonical_url, v.title, body_text.unwrap_or(""),],
     )?;
     Ok(())
 }
@@ -476,7 +471,10 @@ pub fn node(conn: &Connection, node_id: &str) -> rusqlite::Result<Option<NodeInf
 }
 
 /// 某节点的因果边：`(child, parent, edge_type)`，包含入边与出边。
-pub fn edges_for(conn: &Connection, node_id: &str) -> rusqlite::Result<Vec<(String, String, String)>> {
+pub fn edges_for(
+    conn: &Connection,
+    node_id: &str,
+) -> rusqlite::Result<Vec<(String, String, String)>> {
     let mut stmt = conn.prepare(
         "SELECT child, parent, edge_type FROM edges WHERE child = ?1 OR parent = ?1 ORDER BY child, parent",
     )?;
@@ -521,7 +519,10 @@ pub fn gaps(conn: &Connection) -> rusqlite::Result<Vec<(String, i64, i64, i64)>>
 }
 
 /// 每个 stream 已消费事件的最高偏序水位 `(producer_epoch, event_seq)`（幂等重放用）。
-pub fn stream_watermark(conn: &Connection, stream_id: &str) -> rusqlite::Result<Option<(u64, u64)>> {
+pub fn stream_watermark(
+    conn: &Connection,
+    stream_id: &str,
+) -> rusqlite::Result<Option<(u64, u64)>> {
     conn.query_row(
         "SELECT producer_epoch, event_seq FROM stream_watermarks WHERE stream_id = ?1",
         [stream_id],
@@ -597,7 +598,9 @@ pub fn stats(conn: &Connection) -> rusqlite::Result<(i64, i64, i64, i64, i64)> {
     let e: i64 = conn.query_row("SELECT COUNT(*) FROM edges", [], |r| r.get(0))?;
     let g: i64 = conn.query_row("SELECT COUNT(*) FROM gaps", [], |r| r.get(0))?;
     let p: i64 = conn.query_row("SELECT COUNT(*) FROM provenance", [], |r| r.get(0))?;
-    let x: i64 = conn.query_row("SELECT COUNT(*) FROM nodes WHERE purged=1", [], |r| r.get(0))?;
+    let x: i64 = conn.query_row("SELECT COUNT(*) FROM nodes WHERE purged=1", [], |r| {
+        r.get(0)
+    })?;
     Ok((n, e, g, p, x))
 }
 
@@ -660,7 +663,7 @@ pub fn rebuild(root: &Path) -> Result<(Connection, RebuildReport), Box<dyn Error
                                 None => {
                                     rep.missing_cas += 1;
                                     None
-                                },
+                                }
                             },
                             None => None,
                         }
@@ -668,23 +671,23 @@ pub fn rebuild(root: &Path) -> Result<(Connection, RebuildReport), Box<dyn Error
                     insert_visit(&conn, v, body.as_deref())?;
                     set_stream_watermark(&conn, &v.stream_id, v.producer_epoch, v.event_seq)?;
                     rep.nodes += 1;
-                },
+                }
                 LedgerRecord::Edge(e) => {
                     insert_edge(&conn, e)?;
                     rep.edges += 1;
-                },
+                }
                 LedgerRecord::GapMarker(g) => {
                     insert_gap(&conn, g)?;
                     rep.gaps += 1;
-                },
+                }
                 LedgerRecord::Provenance(p) => {
                     insert_provenance(&conn, p)?;
                     rep.provenance += 1;
-                },
+                }
                 LedgerRecord::PurgeTombstone(p) => {
                     mark_purged(&conn, &p.node_id)?;
                     rep.purged += 1;
-                },
+                }
             }
             set_ledger_seq(&conn, rec.ledger_seq())?;
         }
@@ -807,7 +810,13 @@ fn yaml_str(s: &str) -> String {
 fn safe_filename(node_id: &str) -> String {
     node_id
         .chars()
-        .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
         .collect()
 }
 
@@ -877,14 +886,24 @@ pub fn export(root: &Path, out: &Path) -> Result<ExportReport, Box<dyn Error>> {
         md.push_str(&format!("url: {}\n", yaml_str(&url)));
         md.push_str(&format!("canonical_url: {}\n", yaml_str(&canonical_url)));
         md.push_str(&format!("title: {}\n", yaml_str(&title)));
-        md.push_str(&format!("text_hash: {}\n", yaml_str(text_hash.as_deref().unwrap_or(""))));
-        md.push_str(&format!("semantic_hash: {}\n", yaml_str(semantic_hash.as_deref().unwrap_or(""))));
+        md.push_str(&format!(
+            "text_hash: {}\n",
+            yaml_str(text_hash.as_deref().unwrap_or(""))
+        ));
+        md.push_str(&format!(
+            "semantic_hash: {}\n",
+            yaml_str(semantic_hash.as_deref().unwrap_or(""))
+        ));
         md.push_str(&format!("actor: {}\n", yaml_str(&actor)));
         md.push_str(&format!("lease_epoch: {lease_epoch}\n"));
         md.push_str(&format!("redacted: {redacted}\n"));
         md.push_str(&format!("purged: {purged}\n"));
         md.push_str("---\n\n");
-        let heading = if title.is_empty() { node_id.clone() } else { title.clone() };
+        let heading = if title.is_empty() {
+            node_id.clone()
+        } else {
+            title.clone()
+        };
         md.push_str(&format!("# {heading}\n\n"));
         if let Some(b) = &body {
             md.push_str(b);
@@ -894,7 +913,11 @@ pub fn export(root: &Path, out: &Path) -> Result<ExportReport, Box<dyn Error>> {
         } else if purged {
             md.push_str("_(purged: tombstone)_\n");
         }
-        fs::write(out.join("nodes").join(format!("{}.md", safe_filename(&node_id))), md)?;
+        fs::write(
+            out.join("nodes")
+                .join(format!("{}.md", safe_filename(&node_id))),
+            md,
+        )?;
         rep.nodes += 1;
         if redacted {
             rep.redacted += 1;
@@ -905,9 +928,14 @@ pub fn export(root: &Path, out: &Path) -> Result<ExportReport, Box<dyn Error>> {
     }
 
     let mut edges_out = String::new();
-    let mut stmt = conn.prepare("SELECT child, parent, edge_type FROM edges ORDER BY child, parent, edge_type")?;
+    let mut stmt = conn
+        .prepare("SELECT child, parent, edge_type FROM edges ORDER BY child, parent, edge_type")?;
     let rows = stmt.query_map([], |r| {
-        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?))
+        Ok((
+            r.get::<_, String>(0)?,
+            r.get::<_, String>(1)?,
+            r.get::<_, String>(2)?,
+        ))
     })?;
     for row in rows {
         let (child, parent, edge_type) = row?;
@@ -932,7 +960,12 @@ pub fn export(root: &Path, out: &Path) -> Result<ExportReport, Box<dyn Error>> {
     let mut prov_out = String::new();
     let mut stmt = conn.prepare("SELECT node_id, actor, action, lease_epoch FROM provenance ORDER BY node_id, actor, action")?;
     let rows = stmt.query_map([], |r| {
-        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, i64>(3)?))
+        Ok((
+            r.get::<_, String>(0)?,
+            r.get::<_, String>(1)?,
+            r.get::<_, String>(2)?,
+            r.get::<_, i64>(3)?,
+        ))
     })?;
     for row in rows {
         let (node_id, actor, action, lease_epoch) = row?;
@@ -954,7 +987,10 @@ pub fn export(root: &Path, out: &Path) -> Result<ExportReport, Box<dyn Error>> {
         "gaps": rep.gaps,
         "provenance": rep.provenance,
     });
-    fs::write(out.join("manifest.json"), serde_json::to_string_pretty(&manifest)?)?;
+    fs::write(
+        out.join("manifest.json"),
+        serde_json::to_string_pretty(&manifest)?,
+    )?;
     Ok(rep)
 }
 
@@ -967,27 +1003,42 @@ mod tests {
         // 中文连续段交 jieba-rs 分词
         let t = tokenize("Servo 浏览器");
         assert!(t.contains(&"servo".to_string()));
-        assert!(t.contains(&"浏览器".to_string()), "jieba should keep 浏览器: {t:?}");
+        assert!(
+            t.contains(&"浏览器".to_string()),
+            "jieba should keep 浏览器: {t:?}"
+        );
         // 中文词 + 技术词混合
         let t = tokenize("浏览器内核渲染");
         assert!(t.contains(&"浏览器".to_string()), "{t:?}");
         assert!(t.contains(&"内核".to_string()), "{t:?}");
         // 驼峰拆分并保留完整原词
         let t = tokenize("OffscreenRenderingContext");
-        assert!(t.contains(&"offscreenrenderingcontext".to_string()), "{t:?}");
+        assert!(
+            t.contains(&"offscreenrenderingcontext".to_string()),
+            "{t:?}"
+        );
         assert!(t.contains(&"rendering".to_string()), "{t:?}");
         assert!(t.contains(&"context".to_string()), "{t:?}");
         // 符号边界（_、::）拆分并保留完整原词
         let t = tokenize("servo_constellation::sandboxing");
-        assert!(t.contains(&"servo_constellation::sandboxing".to_string()), "{t:?}");
+        assert!(
+            t.contains(&"servo_constellation::sandboxing".to_string()),
+            "{t:?}"
+        );
         assert!(t.contains(&"constellation".to_string()), "{t:?}");
         assert!(t.contains(&"sandboxing".to_string()), "{t:?}");
     }
 
     #[test]
     fn domain_helpers() {
-        assert_eq!(domain_of("https://Docs.RS/std?x=1"), Some("docs.rs".to_string()));
-        assert_eq!(domain_of("https://user@bank.example:8443/a"), Some("bank.example".to_string()));
+        assert_eq!(
+            domain_of("https://Docs.RS/std?x=1"),
+            Some("docs.rs".to_string())
+        );
+        assert_eq!(
+            domain_of("https://user@bank.example:8443/a"),
+            Some("bank.example".to_string())
+        );
         assert_eq!(domain_of(""), None);
         let allowed: HashSet<String> = ["docs.rs".to_string()].into_iter().collect();
         assert!(domain_allowed("https://docs.rs/a", Some(&allowed)));
@@ -1015,8 +1066,18 @@ mod tests {
             lease_epoch: 1,
             redacted: false,
         };
-        insert_visit(&conn, &v("n1", "https://docs.rs/servo", "Servo 渲染管线"), Some("OffscreenRenderingContext 浏览器内核")).unwrap();
-        insert_visit(&conn, &v("n2", "https://bank.example/p", "私密页面"), Some("账户余额")).unwrap();
+        insert_visit(
+            &conn,
+            &v("n1", "https://docs.rs/servo", "Servo 渲染管线"),
+            Some("OffscreenRenderingContext 浏览器内核"),
+        )
+        .unwrap();
+        insert_visit(
+            &conn,
+            &v("n2", "https://bank.example/p", "私密页面"),
+            Some("账户余额"),
+        )
+        .unwrap();
 
         // FTS5 预分词命中
         let hits = search(&conn, "浏览器", 10).unwrap();
@@ -1062,8 +1123,18 @@ mod tests {
         };
         let body = "Servo 渲染管线与浏览器内核的沙箱隔离说明：OffscreenRenderingContext 在管线中负责渲染。";
         insert_visit(&conn, &v("a", "https://docs.rs/a", "渲染管线"), Some(body)).unwrap();
-        insert_visit(&conn, &v("b", "https://docs.rs/b", "渲染管线（转载）"), Some(&format!("{body}！"))).unwrap();
-        insert_visit(&conn, &v("c", "https://docs.rs/c", "天气"), Some("完全不同的内容：今天天气不错，适合去公园散步。")).unwrap();
+        insert_visit(
+            &conn,
+            &v("b", "https://docs.rs/b", "渲染管线（转载）"),
+            Some(&format!("{body}！")),
+        )
+        .unwrap();
+        insert_visit(
+            &conn,
+            &v("c", "https://docs.rs/c", "天气"),
+            Some("完全不同的内容：今天天气不错，适合去公园散步。"),
+        )
+        .unwrap();
         insert_visit(&conn, &v("d", "https://docs.rs/d", "空"), None).unwrap();
 
         let dups = near_duplicates(&conn, "a", 3).unwrap();
@@ -1104,11 +1175,45 @@ mod tests {
         n1.text_hash = Some(hash);
         insert_visit(&conn, &n1, Some("浏览器渲染管线正文")).unwrap();
         insert_visit(&conn, &v("n2", "", "", true), None).unwrap();
-        insert_visit(&conn, &v("n3", "https://bank.example/p", "银行", false), Some("余额")).unwrap();
+        insert_visit(
+            &conn,
+            &v("n3", "https://bank.example/p", "银行", false),
+            Some("余额"),
+        )
+        .unwrap();
         mark_purged(&conn, "n3").unwrap();
-        insert_edge(&conn, &EdgeRecord { ledger_seq: 2, from: "n1".into(), to: "n2".into(), edge_type: "LINK_CLICK".into() }).unwrap();
-        insert_gap(&conn, &GapMarkerRecord { ledger_seq: 3, stream_id: "s".into(), producer_epoch: 1, from_seq: 5, to_seq: 6 }).unwrap();
-        insert_provenance(&conn, &ProvenanceRecord { ledger_seq: 4, node_id: "n1".into(), actor: "human".into(), action: "LINK_CLICK".into(), lease_epoch: 1 }).unwrap();
+        insert_edge(
+            &conn,
+            &EdgeRecord {
+                ledger_seq: 2,
+                from: "n1".into(),
+                to: "n2".into(),
+                edge_type: "LINK_CLICK".into(),
+            },
+        )
+        .unwrap();
+        insert_gap(
+            &conn,
+            &GapMarkerRecord {
+                ledger_seq: 3,
+                stream_id: "s".into(),
+                producer_epoch: 1,
+                from_seq: 5,
+                to_seq: 6,
+            },
+        )
+        .unwrap();
+        insert_provenance(
+            &conn,
+            &ProvenanceRecord {
+                ledger_seq: 4,
+                node_id: "n1".into(),
+                actor: "human".into(),
+                action: "LINK_CLICK".into(),
+                lease_epoch: 1,
+            },
+        )
+        .unwrap();
         drop(conn);
 
         let out = dir.join("export");
@@ -1164,19 +1269,45 @@ mod tests {
         let mut n1 = v("n1", "https://docs.rs/a", "A", false);
         n1.text_hash = Some(hash);
         insert_visit(&conn, &n1, Some("正常正文")).unwrap();
-        insert_visit(&conn, &v("n2", "https://docs.rs/b", "B", false), Some("正文 B")).unwrap();
-        insert_edge(&conn, &EdgeRecord { ledger_seq: 2, from: "n1".into(), to: "n2".into(), edge_type: "LINK_CLICK".into() }).unwrap();
+        insert_visit(
+            &conn,
+            &v("n2", "https://docs.rs/b", "B", false),
+            Some("正文 B"),
+        )
+        .unwrap();
+        insert_edge(
+            &conn,
+            &EdgeRecord {
+                ledger_seq: 2,
+                from: "n1".into(),
+                to: "n2".into(),
+                edge_type: "LINK_CLICK".into(),
+            },
+        )
+        .unwrap();
         drop(conn);
         let rep = verify(&dir).unwrap();
         assert!(rep.ok(), "{rep:?}");
-        assert_eq!((rep.nodes, rep.edges, rep.missing_cas, rep.orphan_edges), (2, 1, 0, 0));
+        assert_eq!(
+            (rep.nodes, rep.edges, rep.missing_cas, rep.orphan_edges),
+            (2, 1, 0, 0)
+        );
 
         // 注入问题：缺失 CAS 块、悬空边、redacted 泄漏
         let conn = open(&dir).unwrap();
         let mut n3 = v("n3", "https://docs.rs/c", "C", false);
         n3.text_hash = Some("0".repeat(64));
         insert_visit(&conn, &n3, Some("正文 C")).unwrap();
-        insert_edge(&conn, &EdgeRecord { ledger_seq: 3, from: "n3".into(), to: "missing-parent".into(), edge_type: "LINK_CLICK".into() }).unwrap();
+        insert_edge(
+            &conn,
+            &EdgeRecord {
+                ledger_seq: 3,
+                from: "n3".into(),
+                to: "missing-parent".into(),
+                edge_type: "LINK_CLICK".into(),
+            },
+        )
+        .unwrap();
         insert_visit(&conn, &v("n4", "https://leak.example/", "泄漏", true), None).unwrap();
         drop(conn);
         let rep = verify(&dir).unwrap();

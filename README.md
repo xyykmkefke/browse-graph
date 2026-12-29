@@ -93,7 +93,7 @@ bg-cli --root samples/data rebuild
 
 - `rebuild` 在 10k 节点 debug 构建约 97s（仅记录未优化）；`near_duplicates` 为全表扫描（10k 内可接受）。
 - 真实浏览器长跑下 `kill -9` 进程级混沌未做（`servo-core` 侧 `chaos-suite` 已覆盖 SHM/轮换/驱逐/抢占/CRC 场景）。
-- `cargo fmt --check` 既有格式差异未整体重排；clippy 0 警告。
+- `cargo fmt --all -- --check` 0 差异、`cargo clippy --workspace --all-targets` 0 警告；CI 已加 `cargo fmt --check` 步骤。
 
 ## 更新日志
 

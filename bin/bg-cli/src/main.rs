@@ -18,7 +18,11 @@ use graph_index as gidx;
 use rusqlite::Connection;
 
 #[derive(Parser, Debug)]
-#[command(name = "bg-cli", version, about = "browse-graph 本地因果浏览图谱 · 命令行")]
+#[command(
+    name = "bg-cli",
+    version,
+    about = "browse-graph 本地因果浏览图谱 · 命令行"
+)]
 struct Cli {
     /// 图谱存储根（ledger.jsonl / cas/ / index.sqlite 所在目录）
     #[arg(long, global = true, default_value = ".")]
@@ -93,18 +97,28 @@ fn run(cli: &Cli) -> Result<(), Box<dyn Error>> {
     let root = &cli.root;
     match &cli.cmd {
         Cmd::Ingest { spool } => cmd_ingest(root, spool),
-        Cmd::Search { query, limit, domain, json } => {
-            cmd_search(root, query, *limit, domain.as_deref(), *json)
-        },
+        Cmd::Search {
+            query,
+            limit,
+            domain,
+            json,
+        } => cmd_search(root, query, *limit, domain.as_deref(), *json),
         Cmd::Branch { node_id } => cmd_branch(root, node_id),
         Cmd::Gaps => cmd_gaps(root),
         Cmd::Stats => cmd_stats(root),
         Cmd::Rebuild => cmd_rebuild(root),
         Cmd::Tail { n } => cmd_tail(root, *n),
-        Cmd::Dups { node_id, max_distance } => cmd_dups(root, node_id, *max_distance),
+        Cmd::Dups {
+            node_id,
+            max_distance,
+        } => cmd_dups(root, node_id, *max_distance),
         Cmd::Export { out } => cmd_export(root, out),
         Cmd::Verify => cmd_verify(root),
-        Cmd::Bench { nodes, queries, seed } => cmd_bench(root, *nodes, *queries, *seed),
+        Cmd::Bench {
+            nodes,
+            queries,
+            seed,
+        } => cmd_bench(root, *nodes, *queries, *seed),
     }
 }
 
@@ -198,7 +212,10 @@ fn cmd_gaps(root: &Path) -> Result<(), Box<dyn Error>> {
 fn cmd_stats(root: &Path) -> Result<(), Box<dyn Error>> {
     let conn = require_index(root)?;
     let (n, e, g, p, x) = gidx::stats(&conn)?;
-    println!("nodes={n} edges={e} gaps={g} provenance={p} purged={x} ledger_seq={}", gidx::ledger_seq(&conn)?);
+    println!(
+        "nodes={n} edges={e} gaps={g} provenance={p} purged={x} ledger_seq={}",
+        gidx::ledger_seq(&conn)?
+    );
     Ok(())
 }
 
@@ -224,7 +241,10 @@ fn cmd_tail(root: &Path, n: usize) -> Result<(), Box<dyn Error>> {
 fn cmd_dups(root: &Path, node_id: &str, max_distance: u32) -> Result<(), Box<dyn Error>> {
     let conn = require_index(root)?;
     let dups = gidx::near_duplicates(&conn, node_id, max_distance)?;
-    println!("near-duplicates of {node_id} (hamming ≤ {max_distance}): {}", dups.len());
+    println!(
+        "near-duplicates of {node_id} (hamming ≤ {max_distance}): {}",
+        dups.len()
+    );
     for (id, d) in dups {
         println!("  d={d}  {id}");
     }
@@ -304,23 +324,82 @@ fn cmd_bench(root: &Path, nodes: usize, queries: usize, seed: u64) -> Result<(),
     };
 
     let zh_topics = [
-        "浏览器", "渲染管线", "内核", "沙箱", "因果图谱", "检索", "内存", "调度", "令牌", "脱敏",
-        "账本", "事件", "语义树", "窗口", "缓存", "隔离", "权限", "审计", "索引", "分词",
+        "浏览器",
+        "渲染管线",
+        "内核",
+        "沙箱",
+        "因果图谱",
+        "检索",
+        "内存",
+        "调度",
+        "令牌",
+        "脱敏",
+        "账本",
+        "事件",
+        "语义树",
+        "窗口",
+        "缓存",
+        "隔离",
+        "权限",
+        "审计",
+        "索引",
+        "分词",
     ];
     let en_topics = [
-        "servo", "rendering", "sandbox", "pipeline", "ledger", "spool", "token", "acl",
-        "offscreen", "semantic", "snapshot", "replay", "cursor", "epoch", "shard", "cache",
-        "layout", "paint", "script", "worker",
+        "servo",
+        "rendering",
+        "sandbox",
+        "pipeline",
+        "ledger",
+        "spool",
+        "token",
+        "acl",
+        "offscreen",
+        "semantic",
+        "snapshot",
+        "replay",
+        "cursor",
+        "epoch",
+        "shard",
+        "cache",
+        "layout",
+        "paint",
+        "script",
+        "worker",
     ];
     let code_idents = [
-        "OffscreenRenderingContext", "SetTrustedInputValue", "SessionPolicy", "SpoolWriter",
-        "AccessibilityTree", "PipelineId", "ImmutableOrigin", "LeaseEpoch", "GapMarker",
-        "PurgeTombstone", "RedactedNode", "VisitNode", "ProvenanceLog", "SemanticTreeHash",
-        "TextSimHash", "DomainAcl", "AuditLog", "McpServer", "SearchGraph", "ReadSnapshot",
+        "OffscreenRenderingContext",
+        "SetTrustedInputValue",
+        "SessionPolicy",
+        "SpoolWriter",
+        "AccessibilityTree",
+        "PipelineId",
+        "ImmutableOrigin",
+        "LeaseEpoch",
+        "GapMarker",
+        "PurgeTombstone",
+        "RedactedNode",
+        "VisitNode",
+        "ProvenanceLog",
+        "SemanticTreeHash",
+        "TextSimHash",
+        "DomainAcl",
+        "AuditLog",
+        "McpServer",
+        "SearchGraph",
+        "ReadSnapshot",
     ];
     let domains = [
-        "docs.rs", "servo.org", "example.org", "wiki.example", "blog.example",
-        "rust-lang.org", "developer.mozilla.org", "github.com", "news.example", "forum.example",
+        "docs.rs",
+        "servo.org",
+        "example.org",
+        "wiki.example",
+        "blog.example",
+        "rust-lang.org",
+        "developer.mozilla.org",
+        "github.com",
+        "news.example",
+        "forum.example",
     ];
 
     let t0 = Instant::now();
@@ -360,7 +439,11 @@ fn cmd_bench(root: &Path, nodes: usize, queries: usize, seed: u64) -> Result<(),
             lease_epoch: 1,
             redacted: false,
         };
-        writeln!(ledger, "{}", serde_json::to_string(&LedgerRecord::Visit(v.clone()))?)?;
+        writeln!(
+            ledger,
+            "{}",
+            serde_json::to_string(&LedgerRecord::Visit(v.clone()))?
+        )?;
         gidx::insert_visit(&conn, &v, Some(&body))?;
         if i > 0 {
             let parent_idx = next() % i;
@@ -372,7 +455,11 @@ fn cmd_bench(root: &Path, nodes: usize, queries: usize, seed: u64) -> Result<(),
                 to: parent,
                 edge_type: "LINK_CLICK".into(),
             };
-            writeln!(ledger, "{}", serde_json::to_string(&LedgerRecord::Edge(e.clone()))?)?;
+            writeln!(
+                ledger,
+                "{}",
+                serde_json::to_string(&LedgerRecord::Edge(e.clone()))?
+            )?;
             gidx::insert_edge(&conn, &e)?;
         }
     }
