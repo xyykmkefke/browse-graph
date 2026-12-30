@@ -19,7 +19,7 @@
 | 项目 | 内容 |
 | --- | --- |
 | 项目名 | browse-graph · 本地优先因果浏览图谱与开放格式记忆引擎 |
-| 版本 | v1.0.0（2026-12-29） |
+| 版本 | v1.1.0（2026-12-30） |
 | 仓库位置 | `co-driving-browser/browse-graph/`（独立仓库 `xyykmkefke/browse-graph`） |
 | 状态 | Gate 1 第 2 项 ✔、Gate 2 第 2 项 ✔、Gate 3（T1–T8）✔ |
 | 交付形态 | 后台守护进程 `browse-graphd` + CLI `bg-cli` + 只读 MCP Server `browse-graph-mcp` |
@@ -98,6 +98,11 @@ bg-cli --root samples/data rebuild
 ## 更新日志
 
 见 [CHANGELOG.md](CHANGELOG.md)。
+
+## 参考与致谢
+
+- 架构图（Spool → CAS → 偏序图 → FTS5 → MCP）：[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)。
+- 致谢：[jieba-rs](https://github.com/messense/jieba-rs)（中文分词）、[SQLite FTS5](https://www.sqlite.org/fts5.html)（全文检索）、[rusqlite](https://github.com/rusqlite/rusqlite)、[serde](https://serde.rs/)。
 
 ## 许可证
 
