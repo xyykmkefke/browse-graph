@@ -4,6 +4,12 @@ browse-graph · 本地优先因果浏览图谱与开放格式记忆引擎（项�
 
 ## Unreleased
 
+### Tests
+
+- `graph-index` 新增 `tokenize_and_domain_edge_cases`（空/空白输入、`fts_tokens` 与 `tokenize` 一致、驼峰与符号拆分、`domain_of` 端口/空主机、`domain_allowed` 非法 URL）与 `search_empty_query_zero_limit_and_wildcard_escape`（空查询/零 limit/未命中/`%` 通配符转义、正常命中）。
+- `bg-cli` 新增 `percentile_edges` 单元测试（空切片、单元素、`p=0/0.5/0.95/1/1.5/-1` 边界）。
+- `cargo test --workspace`：**24 passed**；`cargo fmt --all -- --check` 0 差异、`cargo clippy --workspace --all-targets -- -D warnings` 0 警告（WSL2 与 Windows 原生各复跑）。
+
 ### Changed
 
 - `graph-index::rebuild()`：逐条 `set_ledger_seq` / `set_stream_watermark` 改为内存归并后循环外各写一次，10,000 节点全量灾备重建 2960.5ms → 2399.7ms（同负载，约 -19%），空闲复测 1921.1ms。
