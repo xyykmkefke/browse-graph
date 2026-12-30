@@ -1330,4 +1330,62 @@ mod tests {
         assert_eq!(rep.redacted_leaks, 1);
         let _ = fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn tokenize_and_domain_edge_cases() {
+        assert!(tokenize("").is_empty());
+        assert!(tokenize("   \t\n ").is_empty());
+        assert_eq!(
+            fts_tokens("Servo 浏览器"),
+            tokenize("Servo 浏览器").join(" ")
+        );
+        let t = tokenize("camelCase");
+        assert!(t.contains(&"camelcase".to_string()), "{t:?}");
+        assert!(t.contains(&"camel".to_string()), "{t:?}");
+        assert!(t.contains(&"case".to_string()), "{t:?}");
+        let t = tokenize("a/b.c-d_e::f");
+        for part in ["a", "b", "c", "d", "e", "f"] {
+            assert!(t.contains(&part.to_string()), "missing {part} in {t:?}");
+        }
+        assert_eq!(
+            domain_of("http://Example.ORG:8080/x?y#z"),
+            Some("example.org".to_string())
+        );
+        assert_eq!(domain_of("https:///path"), None);
+        assert_eq!(domain_of("https://"), None);
+        let allowed: HashSet<String> = ["docs.rs".to_string()].into_iter().collect();
+        assert!(!domain_allowed("not a url", Some(&allowed)));
+    }
+
+    #[test]
+    fn search_empty_query_zero_limit_and_wildcard_escape() {
+        let dir = std::env::temp_dir().join(format!("graph_index_edge_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let conn = open(&dir).unwrap();
+        let rec = VisitRecord {
+            ledger_seq: 1,
+            node_id: "e1".into(),
+            stream_id: "s".into(),
+            producer_epoch: 1,
+            event_seq: 1,
+            url: "https://docs.rs/e".into(),
+            canonical_url: "https://docs.rs/e".into(),
+            title: "Edge Case".into(),
+            text_hash: None,
+            semantic_hash: None,
+            actor: "human".into(),
+            lease_epoch: 1,
+            redacted: false,
+        };
+        insert_visit(&conn, &rec, Some("edge body")).unwrap();
+        assert!(search(&conn, "", 10).unwrap().is_empty());
+        assert!(search(&conn, "   ", 10).unwrap().is_empty());
+        assert!(search(&conn, "edge", 0).unwrap().is_empty());
+        assert!(search(&conn, "zzzznotfound", 10).unwrap().is_empty());
+        assert!(search(&conn, "%", 10).unwrap().is_empty());
+        let hits = search(&conn, "Edge", 10).unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].node_id, "e1");
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

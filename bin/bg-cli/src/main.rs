@@ -554,3 +554,24 @@ fn cmd_bench(root: &Path, nodes: usize, queries: usize, seed: u64) -> Result<(),
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::percentile;
+
+    #[test]
+    fn percentile_edges() {
+        assert_eq!(percentile(&[], 0.5), 0.0);
+        let one = [7.0];
+        for p in [0.0, 0.5, 0.95, 1.0] {
+            assert_eq!(percentile(&one, p), 7.0);
+        }
+        let data = [1.0, 2.0, 3.0, 4.0, 5.0];
+        assert_eq!(percentile(&data, 0.0), 1.0);
+        assert_eq!(percentile(&data, 0.5), 3.0);
+        assert_eq!(percentile(&data, 0.95), 5.0);
+        assert_eq!(percentile(&data, 1.0), 5.0);
+        assert_eq!(percentile(&data, 1.5), 5.0);
+        assert_eq!(percentile(&data, -1.0), 1.0);
+    }
+}
