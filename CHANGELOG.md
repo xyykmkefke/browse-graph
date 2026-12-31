@@ -4,6 +4,14 @@ browse-graph · 本地优先因果浏览图谱与开放格式记忆引擎（项�
 
 ## Unreleased
 
+### CI
+
+- 新增 `windows-tests.yml`（Windows `cargo test --workspace --locked`）与 `audit.yml`（`cargo audit`）；首次运行均 success。
+
+### Docs
+
+- `docs/gate3-探针清单.md` 新增「真实数据集验证（2026-12-31）」：来自 `servo-core` 真实 11 站抓取（Spool 15 事件）→ `ingest events=15 visits=15`（623ms）、`stats nodes=15`、`verify → OK`（2ms）、`rebuild 512ms`、`export 19 files`（3ms）、真实语料 `search` p50 1.6ms / p95 1.7ms。
+
 ### Tests
 
 - `graph-index` 新增 `tokenize_and_domain_edge_cases`（空/空白输入、`fts_tokens` 与 `tokenize` 一致、驼峰与符号拆分、`domain_of` 端口/空主机、`domain_allowed` 非法 URL）与 `search_empty_query_zero_limit_and_wildcard_escape`（空查询/零 limit/未命中/`%` 通配符转义、正常命中）。

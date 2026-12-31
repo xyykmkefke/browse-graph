@@ -112,3 +112,10 @@ round 2 (repaired spool):
 - 本清单只覆盖 `browse-graph` 侧。总书 Gate 3 的 `servo-core` 侧项（`browserd-mcp` 完整适配器、Handoff Dock、Split & Delegate、WPT 回归等）与 `human-shell` 侧项不在本清单范围。
 - 混沌回归是确定性故障注入（截断行 / 坏 CRC / 乱序 / 重放 / ack 丢失），未做真实浏览器长跑下 `kill -9` 进程级混沌。
 - `text_simhash` 的 `near_duplicates` 为全表扫描（10k 节点内可接受），未做分桶/LSH 加速。
+
+
+## 真实数据集验证（2026-12-31，来自 servo-core 真实站点抓取）
+
+- 来源：`servo-core/gate3/探针清单.md` §5——真实 Servo `WebView` 抓取 11 个真实站点 → 脱敏 Spool（15 事件 / 29739 字节）→ `bg-cli ingest`。
+- 结果：`ingest events=15 visits=15 redacted=0 edges=0 rejected=0 gaps=0 crc_fail=0 bad_lines=0 → ledger_seq=15`（623ms）；`stats nodes=15 edges=0 gaps=0 provenance=0 purged=0 ledger_seq=15`；`verify → OK`（`missing_cas=0 orphan_edges=0 redacted_leaks=0 purged_leaks=0`，2ms）；`rebuild records=15 nodes=15 missing_cas=0`（512ms）；`export nodes=15 → 19 files`（3ms）；`search` 真实语料 15 查询 × 3 次 **p50=1.6ms / p95=1.7ms**（含 `bg-cli` 进程启动）。
+- 说明：真实站点数据量小（11 页 / 15 事件），只用于验证 ingest/verify/rebuild/export/search 在真实内容上的行为与延迟量级；10k 节点检索基准仍以 `bg-cli bench` 的合成数据集为准（`p50 9.184ms / p95 10.549ms`）。
