@@ -86,7 +86,7 @@ bg-cli --root samples/data rebuild
 | Gate 3 T1–T8（近重复 / daemon / 混沌 / 导出 / 校验 / MCP 聚合） | ✔ 通过 | [`docs/gate3-探针清单.md`](docs/gate3-探针清单.md) |
 
 - **测试规模**：`cargo test --workspace` 21 passed（graph-cas 3、graph-dag 3、graph-index 6、graph-ingest chaos 5、graph-ledger 1、graph-mcp 2 + gate2 1）。
-- **CI**：`linux-tests.yml`、`macos-tests.yml`（`cargo test --workspace --locked`）。
+- **CI**：`linux-tests.yml`、`macos-tests.yml`（`cargo test --workspace --locked`）；**macOS 已搁置（2026-12-31 决定：本项目暂不适配 macOS）**。
 - **实跑**：10,000 节点 / 9,999 边 `p50=9.184ms` / `p95=10.549ms`；`bg-cli bench` WSL2 复跑 `p50 10.813ms / p95 13.281ms` PASS；`browse-graphd --once` 消费 13 事件 → `visits=8 redacted=1 edges=7 (rejected 1) gaps=1 purged=1 ledger_seq=19`；坏 Spool → `visits=2 crc_fail=1 bad_lines=1`，ack 停在坏事件之前；`bg-cli export` 导出 3 节点 + edges/gaps/provenance + `manifest.json`；`bg-cli verify` → `OK`；MCP `tools/list` 5 个只读工具。
 
 ## 未做与边界
