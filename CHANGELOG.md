@@ -7,7 +7,7 @@ browse-graph · 本地优先因果浏览图谱与开放格式记忆引擎（项�
 ### CI
 
 - 新增 `windows-tests.yml`（Windows `cargo test --workspace --locked`）与 `audit.yml`（`cargo audit`）；首次运行均 success。
-- 新增 `release.yml`（tag `v*` / dispatch：Linux/Windows/macOS 构建 `bg-cli`/`browse-graphd` release 二进制并挂到 GitHub Release）与 `coverage.yml`（`cargo llvm-cov --workspace --locked --lcov`，上传 `lcov.info`）。
+- 新增 `release.yml`（tag `v*` / dispatch：Linux/Windows/macOS 构建 `bg-cli`/`browse-graphd` release 二进制并挂到 GitHub Release）与 `coverage.yml`（`cargo llvm-cov --workspace --locked --lcov --fail-under-lines 70`，上传 `lcov.info`）；coverage 行覆盖 **72.8%（1982/2721）**，release dispatch run 52900618136 success。
 
 ### Docs
 
